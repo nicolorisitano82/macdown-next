@@ -493,6 +493,18 @@ clipboard, if there is one — and writes the page as a Markdown file.
   opened out of a temporary folder is a document whose next save goes
   somewhere nobody will look again. An archive naming a path of its own
   (`../somewhere`) is refused whole rather than partly unpacked.
+- **Portable Markdown (`.pmd`) opens, as the document it holds.** PMD is a
+  draft format that is one text file rather than a container: `%PMD-0.1` on
+  the first line, `%PMD:end` on the last, and in between the metadata, the
+  body, and every picture the document uses written into the file in
+  base64. Opening one gives you the body as Markdown, the metadata as front
+  matter — repeated keys becoming a list — and the pictures as themselves,
+  with nothing written beside the file you opened. The style, the recorded
+  layout, the form, the comments and the signature stay in the file: the
+  window opens **read only**, because this application reads the format and
+  cannot write it. File ▸ Duplicate gives you an ordinary Markdown document
+  to work in. A picture whose section is missing keeps its `asset:` name,
+  which is more honest than a broken image.
 - **Pictures kept on the web travel too.** A .docx and an EPUB are packages,
   so a picture they do not carry is a picture nobody sees. Both exports
   fetch the remote ones first, with a sheet while they wait and a count of

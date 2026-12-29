@@ -4,17 +4,6 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>Macdown custom control</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>x-macdown</string>
-			</array>
-		</dict>
-	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -63,14 +52,14 @@
 			<string>MPDocument</string>
 		</dict>
 		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Textbundle</string>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>textbundle</string>
 			</array>
+			<key>CFBundleTypeName</key>
+			<string>Textbundle</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>org.textbundle.package</string>
@@ -81,14 +70,14 @@
 			<string>MPDocument</string>
 		</dict>
 		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Textpack</string>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>textpack</string>
 			</array>
+			<key>CFBundleTypeName</key>
+			<string>Textpack</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>org.textbundle.pack</string>
@@ -112,6 +101,24 @@
 			<key>NSDocumentClass</key>
 			<string>MPDocument</string>
 		</dict>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>pmd</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>Portable Markdown</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.portablemarkdown.pmd</string>
+			</array>
+			<key>LSTypeIsPackage</key>
+			<false/>
+			<key>NSDocumentClass</key>
+			<string>MPDocument</string>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>${EXECUTABLE_NAME}</string>
@@ -127,6 +134,17 @@
 	<string>0.1</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Macdown custom control</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>x-macdown</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSApplicationCategoryType</key>
@@ -200,15 +218,15 @@
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>org.textbundle.package</string>
-			<key>UTTypeDescription</key>
-			<string>Text Bundle</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>com.apple.package</string>
 				<string>public.composite-content</string>
 			</array>
+			<key>UTTypeDescription</key>
+			<string>Text Bundle</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.textbundle.package</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
@@ -218,19 +236,38 @@
 			</dict>
 		</dict>
 		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>org.textbundle.pack</string>
-			<key>UTTypeDescription</key>
-			<string>Text Pack</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>com.pkware.zip-archive</string>
 			</array>
+			<key>UTTypeDescription</key>
+			<string>Text Pack</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.textbundle.pack</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
 				<array>
 					<string>textpack</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Portable Markdown</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.portablemarkdown.pmd</string>
+			<key>UTTypeReferenceURL</key>
+			<string>https://portablemarkdown.com</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>pmd</string>
 				</array>
 			</dict>
 		</dict>

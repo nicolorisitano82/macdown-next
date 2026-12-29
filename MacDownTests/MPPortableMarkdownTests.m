@@ -1,0 +1,424 @@
+//
+//  MPPortableMarkdownTests.m
+//  MacDownTests
+//
+//  Reading a .pmd: what comes out of it, and what is left in the file.
+//
+
+#import <XCTest/XCTest.h>
+
+#import "MPDocument.h"
+#import "MPPortableMarkdown.h"
+
+
+@interface MPDocument (PortableTesting)
+@property (assign, nonatomic) BOOL readOnly;
+@end
+
+
+/// The one-by-one PNG, as a .pmd would carry it.
+static NSString * const kMPPixel =
+    @"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAE"
+    @"hQGAhKmMIQAAAABJRU5ErkJggg==";
+
+
+@interface MPPortableMarkdownTests : XCTestCase
+@end
+
+@implementation MPPortableMarkdownTests
+
+- (NSData *)dataOf:(NSString *)text
+{
+    return [text dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+- (MPPortableDocument *)read:(NSString *)text
+{
+    NSError *error = nil;
+    MPPortableDocument *document = MPReadPortableMarkdown([self dataOf:text],
+                                                          &error);
+    XCTAssertNotNil(document, @"%@", error.localizedDescription);
+    return document;
+}
+
+
+#pragma mark - Telling one from anything else
+
+- (void)testTheFirstLineIsWhatSaysItIsOne
+{
+    XCTAssertTrue(MPIsPortableMarkdown([self dataOf:
+        @"%PMD-0.1\n%PMD:body\nciao\n%PMD:end\n"]));
+    XCTAssertTrue(MPIsPortableMarkdown([self dataOf:@"%PMD-1.0\n"]));
+}
+
+- (void)testMarkdownIsNotPortableMarkdown
+{
+    XCTAssertFalse(MPIsPortableMarkdown([self dataOf:
+        @"# Un titolo\n\nDel testo.\n"]));
+    XCTAssertFalse(MPIsPortableMarkdown([self dataOf:@"%PMD\n"]));
+    XCTAssertFalse(MPIsPortableMarkdown([self dataOf:@"%PMD-x\n"]));
+    XCTAssertFalse(MPIsPortableMarkdown([NSData data]));
+}
+
+- (void)testSomethingElseCalledPmdIsNotOne
+{
+    // .pmd is also Adobe PageMaker's, and a PageMaker file does not open
+    // with that line: this is why the line is what decides.
+    char bytes[] = {0x00, 0x01, 0x02, 'P', 'M', 'D', 0x00, 0x7F};
+    XCTAssertFalse(MPIsPortableMarkdown([NSData dataWithBytes:bytes
+                                                       length:sizeof(bytes)]));
+}
+
+
+#pragma mark - What a document holds
+
+- (void)testTheExampleFromTheSpecification
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\ntitle: Example\n%PMD:body\n# Example\n\n"
+        @"Hello.\n%PMD:end\n"];
+    XCTAssertEqualObjects(document.version, @"0.1");
+    XCTAssertEqualObjects([document firstValueFor:@"title"], @"Example");
+    XCTAssertEqualObjects(document.body, @"# Example\n\nHello.\n");
+    XCTAssertEqual(document.assets.count, 0u);
+    XCTAssertEqual(document.sectionsLeftBehind.count, 0u);
+}
+
+- (void)testMetadataKeepsItsOrderAndItsRepeats
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\ntitle: Verbale\nauthor: Ada\nauthor: Grace\n"
+        @"date: 2026-10-05\n%PMD:body\nciao\n%PMD:end\n"];
+    NSArray *expected = @[@[@"title", @"Verbale"], @[@"author", @"Ada"],
+                          @[@"author", @"Grace"], @[@"date", @"2026-10-05"]];
+    XCTAssertEqualObjects(document.metadata, expected);
+    XCTAssertEqualObjects([document firstValueFor:@"author"], @"Ada");
+    XCTAssertNil([document firstValueFor:@"lang"]);
+}
+
+- (void)testALineThatIsNotMetadataIsNotRead
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\nsenza due punti\nTitle: maiuscola\n"
+        @"vuoto:   \n: niente chiave\nkeyword: vero\n"
+        @"%PMD:body\nciao\n%PMD:end\n"];
+    XCTAssertEqualObjects(document.metadata, (@[@[@"keyword", @"vero"]]));
+}
+
+- (void)testAValueKeepsTheColonsInside
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\nsubject: Di questo: e di quello\n"
+        @"%PMD:body\nciao\n%PMD:end\n"];
+    XCTAssertEqualObjects([document firstValueFor:@"subject"],
+                          @"Di questo: e di quello");
+}
+
+- (void)testTheBodyKeepsItsOwnBlankLines
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\n%PMD:body\nuno\n\n\ndue\n%PMD:end\n"];
+    XCTAssertEqualObjects(document.body, @"uno\n\n\ndue\n");
+}
+
+- (void)testAnEscapedMarkerComesBackAsAMarker
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:body\n\\%PMD:end\n```\n\\\\%PMD:end\n```\n"
+        @"%PMD:end\n"];
+    // One backslash fewer, which is the rule for both halves of it.
+    XCTAssertEqualObjects(document.body,
+                          @"%PMD:end\n```\n\\%PMD:end\n```\n");
+}
+
+- (void)testWhateverFollowsTheEndIsNotRead
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:body\nciao\n%PMD:end\nquesto non c'è\n"];
+    XCTAssertEqualObjects(document.body, @"ciao\n");
+}
+
+- (void)testTheSectionsThatStayInTheFileAreNamed
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\ntitle: T\n%PMD:body\nciao\n"
+        @"%PMD:style\npage { size: a4 }\n"
+        @"%PMD:layout\nversion 1\n"
+        @"%PMD:signature ed25519\nxxx\n%PMD:end\n"];
+    XCTAssertEqualObjects(document.sectionsLeftBehind,
+                          (@[@"style", @"layout", @"signature"]));
+    XCTAssertEqualObjects(document.body, @"ciao\n");
+}
+
+
+#pragma mark - The pictures written inside it
+
+- (void)testABase64AssetIsDecoded
+{
+    MPPortableDocument *document = [self read:[NSString stringWithFormat:
+        @"%%PMD-0.1\n%%PMD:body\n![x](asset:pixel)\n"
+        @"%%PMD:asset pixel image/png base64\n%@\n%%PMD:end\n", kMPPixel]];
+    XCTAssertEqual(document.assets.count, 1u);
+
+    MPPortableAsset *asset = [document assetNamed:@"pixel"];
+    XCTAssertEqualObjects(asset.mediaType, @"image/png");
+    XCTAssertNil(asset.problem);
+    const unsigned char *bytes = asset.data.bytes;
+    XCTAssertEqual(asset.data.length, 70u);
+    XCTAssertEqual(bytes[0], 0x89);
+    XCTAssertEqual(bytes[1], 'P');
+    XCTAssertEqual(bytes[2], 'N');
+    XCTAssertEqual(bytes[3], 'G');
+}
+
+- (void)testBase64BrokenOverLinesIsStillBase64
+{
+    NSString *half = [kMPPixel substringToIndex:40];
+    NSString *rest = [kMPPixel substringFromIndex:40];
+    MPPortableDocument *document = [self read:[NSString stringWithFormat:
+        @"%%PMD-0.1\n%%PMD:body\nciao\n"
+        @"%%PMD:asset pixel image/png base64\n%@\n%@\n%%PMD:end\n",
+        half, rest]];
+    XCTAssertEqual([document assetNamed:@"pixel"].data.length, 70u);
+}
+
+- (void)testAnAssetWrittenAsTextIsItsText
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:body\nciao\n"
+        @"%PMD:asset schema image/svg+xml utf8\n<svg></svg>\n%PMD:end\n"];
+    MPPortableAsset *asset = [document assetNamed:@"schema"];
+    XCTAssertEqualObjects([[NSString alloc] initWithData:asset.data
+        encoding:NSUTF8StringEncoding], @"<svg></svg>\n");
+}
+
+- (void)testBase64ThatDoesNotDecodeSaysSo
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:body\nciao\n"
+        @"%PMD:asset rotto image/png base64\n!!!!\n%PMD:end\n"];
+    MPPortableAsset *asset = [document assetNamed:@"rotto"];
+    XCTAssertNotNil(asset);
+    XCTAssertEqualObjects(asset.problem, @"bad-base64");
+    XCTAssertEqual(asset.data.length, 0u);
+}
+
+
+#pragma mark - What stops it, and what does not
+
+- (void)testCarriageReturnsDoNotStopIt
+{
+    // An error to the specification, and no reason to refuse somebody
+    // their document.
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\r\n%PMD:meta\r\ntitle: T\r\n%PMD:body\r\nciao\r\n"
+        @"%PMD:end\r\n"];
+    XCTAssertEqualObjects([document firstValueFor:@"title"], @"T");
+    XCTAssertEqualObjects(document.body, @"ciao\n");
+}
+
+- (void)testSomethingThatIsNotPortableMarkdownSaysSo
+{
+    NSError *error = nil;
+    XCTAssertNil(MPReadPortableMarkdown([self dataOf:@"# Solo Markdown\n"],
+                                        &error));
+    XCTAssertEqual(error.code, MPPortableMarkdownErrorNotPortable);
+    XCTAssertTrue(error.localizedDescription.length > 0);
+}
+
+- (void)testADocumentWithNoBodySaysSo
+{
+    NSError *error = nil;
+    XCTAssertNil(MPReadPortableMarkdown([self dataOf:
+        @"%PMD-0.1\n%PMD:meta\ntitle: T\n%PMD:end\n"], &error));
+    XCTAssertEqual(error.code, MPPortableMarkdownErrorNoBody);
+}
+
+- (void)testBytesThatAreNotUTF8SaySo
+{
+    NSMutableData *data = [[self dataOf:@"%PMD-0.1\n%PMD:body\n"] mutableCopy];
+    char invalid[] = {(char)0xC3, (char)0x28, '\n'};
+    [data appendBytes:invalid length:sizeof(invalid)];
+    NSError *error = nil;
+    XCTAssertNil(MPReadPortableMarkdown(data, &error));
+    XCTAssertEqual(error.code, MPPortableMarkdownErrorNotUTF8);
+}
+
+
+#pragma mark - The Markdown that comes out
+
+- (void)testTheMetadataBecomesFrontMatter
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\ntitle: Verbale\nauthor: Ada\nauthor: Grace\n"
+        @"%PMD:body\n# Verbale\n%PMD:end\n"];
+    XCTAssertEqualObjects(MPMarkdownFromPortable(document),
+        @"---\ntitle: Verbale\nauthor:\n  - Ada\n  - Grace\n---\n\n"
+        @"# Verbale\n");
+}
+
+- (void)testAValueYAMLWouldArgueOverIsQuoted
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\nsubject: Di questo: e di quello\n"
+        @"keyword: #tag\n%PMD:body\nciao\n%PMD:end\n"];
+    NSString *markdown = MPMarkdownFromPortable(document);
+    XCTAssertTrue([markdown containsString:
+        @"subject: \"Di questo: e di quello\"\n"], @"%@", markdown);
+    XCTAssertTrue([markdown containsString:@"keyword: \"#tag\"\n"]);
+}
+
+- (void)testNoMetadataMeansNoFrontMatter
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:meta\n%PMD:body\nsolo testo\n%PMD:end\n"];
+    XCTAssertEqualObjects(MPMarkdownFromPortable(document), @"solo testo\n");
+}
+
+- (void)testAPictureBecomesThePictureItself
+{
+    MPPortableDocument *document = [self read:[NSString stringWithFormat:
+        @"%%PMD-0.1\n%%PMD:body\n![la rete](asset:rete)\n"
+        @"%%PMD:asset rete image/png base64\n%@\n%%PMD:end\n", kMPPixel]];
+    NSString *markdown = MPMarkdownFromPortable(document);
+    XCTAssertTrue([markdown hasPrefix:@"![la rete](data:image/png;base64,"],
+                  @"%@", markdown);
+    XCTAssertTrue([markdown containsString:kMPPixel]);
+    XCTAssertFalse([markdown containsString:@"asset:rete"]);
+}
+
+- (void)testAPictureThatIsNotThereStaysAsItIsWritten
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:body\n![manca](asset:manca)\n%PMD:end\n"];
+    XCTAssertEqualObjects(MPMarkdownFromPortable(document),
+                          @"![manca](asset:manca)\n");
+}
+
+- (void)testAnAssetInsideCodeIsNotAPicture
+{
+    MPPortableDocument *document = [self read:[NSString stringWithFormat:
+        @"%%PMD-0.1\n%%PMD:body\nSi scrive `asset:rete` così.\n\n"
+        @"```\n![x](asset:rete)\n```\n"
+        @"%%PMD:asset rete image/png base64\n%@\n%%PMD:end\n", kMPPixel]];
+    NSString *markdown = MPMarkdownFromPortable(document);
+    XCTAssertTrue([markdown containsString:@"`asset:rete`"], @"%@", markdown);
+    XCTAssertTrue([markdown containsString:@"![x](asset:rete)"]);
+    XCTAssertFalse([markdown containsString:@"data:image/png"]);
+}
+
+- (void)testWhatComesOutEndsWithALineEnding
+{
+    MPPortableDocument *document = [self read:
+        @"%PMD-0.1\n%PMD:body\nsenza a capo in fondo\n%PMD:end\n"];
+    XCTAssertTrue([MPMarkdownFromPortable(document) hasSuffix:@"\n"]);
+}
+
+@end
+
+
+/** Opening one, which is the thing a person actually does.
+ *
+ * The questions above are about strings; these are about a file on disk
+ * going through the document controller, because that is where a type
+ * nobody declared, or a reader nobody called, would show up.
+ */
+@interface MPPortableMarkdownOpeningTests : XCTestCase
+@property (strong) NSURL *folder;
+@property (strong) MPDocument *document;
+@end
+
+@implementation MPPortableMarkdownOpeningTests
+
+- (void)setUp
+{
+    [super setUp];
+    self.folder = [[NSURL fileURLWithPath:NSTemporaryDirectory()]
+        URLByAppendingPathComponent:[NSUUID UUID].UUIDString];
+    [[NSFileManager defaultManager] createDirectoryAtURL:self.folder
+        withIntermediateDirectories:YES attributes:nil error:NULL];
+}
+
+- (void)tearDown
+{
+    [self.document close];
+    self.document = nil;
+    [[NSFileManager defaultManager] removeItemAtURL:self.folder error:NULL];
+    [super tearDown];
+}
+
+/// Opens that text as a file with that name, and waits for the document.
+- (MPDocument *)open:(NSString *)text named:(NSString *)name
+{
+    NSURL *file = [self.folder URLByAppendingPathComponent:name];
+    XCTAssertTrue([text writeToURL:file atomically:YES
+                          encoding:NSUTF8StringEncoding error:NULL]);
+
+    XCTestExpectation *opened = [self expectationWithDescription:@"opened"];
+    __block MPDocument *document = nil;
+    // Displayed: the text lives in the editor, and without a window there
+    // is no editor to hold it.
+    [[NSDocumentController sharedDocumentController]
+        openDocumentWithContentsOfURL:file display:YES
+                    completionHandler:^(NSDocument *made, BOOL wasOpen,
+                                        NSError *error) {
+        XCTAssertNotNil(made, @"%@", error);
+        document = (MPDocument *)made;
+        [opened fulfill];
+    }];
+    [self waitForExpectationsWithTimeout:10.0 handler:nil];
+    self.document = document;
+
+    // The window fills its editor on the main queue once it is on screen,
+    // so the text arrives a turn of the run loop after the document does.
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:5.0];
+    while (!document.markdown.length && [until timeIntervalSinceNow] > 0.0)
+    {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    return document;
+}
+
+- (void)testOpeningOneGivesTheDocumentItHolds
+{
+    MPDocument *document = [self open:[NSString stringWithFormat:
+        @"%%PMD-0.1\n%%PMD:meta\ntitle: Verbale\nauthor: Ada\n"
+        @"author: Grace\n%%PMD:body\n# Verbale\n\n![x](asset:pixel)\n"
+        @"%%PMD:asset pixel image/png base64\n%@\n%%PMD:end\n", kMPPixel]
+                                named:@"verbale.pmd"];
+    NSString *markdown = document.markdown;
+    XCTAssertTrue([markdown hasPrefix:@"---\ntitle: Verbale\n"], @"%@",
+                  markdown);
+    XCTAssertTrue([markdown containsString:@"author:\n  - Ada\n  - Grace\n"]);
+    XCTAssertTrue([markdown containsString:@"# Verbale"]);
+    XCTAssertTrue([markdown containsString:@"](data:image/png;base64,"]);
+    XCTAssertFalse([markdown containsString:@"%PMD:"], @"%@", markdown);
+}
+
+- (void)testOpeningOneOpensItLocked
+{
+    MPDocument *document = [self open:
+        @"%PMD-0.1\n%PMD:body\nciao\n%PMD:end\n" named:@"bloccato.pmd"];
+    XCTAssertTrue(document.readOnly);
+}
+
+- (void)testTheFirstLineDecidesAndNotTheName
+{
+    // The same bytes under a name that says nothing: still read as PMD.
+    MPDocument *document = [self open:
+        @"%PMD-0.1\n%PMD:meta\ntitle: T\n%PMD:body\nciao\n%PMD:end\n"
+                                named:@"senza-estensione"];
+    XCTAssertTrue(document.readOnly);
+    XCTAssertEqualObjects(document.markdown, @"---\ntitle: T\n---\n\nciao\n");
+}
+
+- (void)testAnOrdinaryDocumentIsNotLocked
+{
+    MPDocument *document = [self open:@"# Solo Markdown\n"
+                                named:@"normale.md"];
+    XCTAssertFalse(document.readOnly);
+    XCTAssertEqualObjects(document.markdown, @"# Solo Markdown\n");
+}
+
+@end

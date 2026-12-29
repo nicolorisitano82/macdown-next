@@ -927,6 +927,60 @@ else
 fi
 
 
+say "Un documento Portable Markdown"
+
+# PMD non è un archivio: è un file di testo che comincia con %PMD- e tiene
+# dentro di sé anche le figure, in base64. Questa applicazione lo legge e
+# non lo scrive, e il controllo è che quello che se ne ricava sia il
+# documento di chi l'ha scritto.
+ok "l'applicazione dichiara il tipo" \
+    grep -q "com.portablemarkdown.pmd" \
+    <(/usr/libexec/PlistBuddy -c "Print :UTImportedTypeDeclarations" \
+      "$APP/Contents/Info.plist" 2>/dev/null)
+ok "e lo apre in sola lettura, perché non lo sa riscrivere" \
+    contains MacDown/Code/Document/MPDocument.m "self.readOnly = YES;"
+
+PIXEL="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAE"
+PIXEL="${PIXEL}hQGAhKmMIQAAAABJRU5ErkJggg=="
+PMD="$WORK/verbale.pmd"
+{
+    printf '%%PMD-0.1\n%%PMD:meta\ntitle: Verbale di prova\n'
+    printf 'author: Ada\nauthor: Grace\n%%PMD:body\n'
+    printf '# Verbale di prova\n\n![la rete](asset:rete)\n'
+    printf '%%PMD:style\npage { size: a4 }\n'
+    printf '%%PMD:asset rete image/png base64\n%s\n' "$PIXEL"
+    printf '%%PMD:signature ed25519\nnon si tocca\n%%PMD:end\n'
+} > "$PMD"
+
+if command -v clang > /dev/null 2>&1 \
+        && clang -fobjc-arc -framework Cocoa -I MacDown/Code/Utility \
+            -o "$WORK/portable-probe" Tools/portable_probe.m \
+            MacDown/Code/Utility/MPPortableMarkdown.m \
+            MacDown/Code/Utility/MPMarkdownText.m > /dev/null 2>&1; then
+    "$WORK/portable-probe" "$PMD" > "$WORK/portable.md" 2>/dev/null
+    ok "il corpo diventa il documento" \
+        contains "$WORK/portable.md" "# Verbale di prova"
+    ok "i metadati diventano front matter" \
+        sh -c 'grep -qxF "title: Verbale di prova" "$0" \
+               && grep -qxF "  - Grace" "$0"' "$WORK/portable.md"
+    ok "la figura scritta dentro il file si vede" \
+        contains "$WORK/portable.md" "](data:image/png;base64,"
+    ok "e non resta nessun asset: da risolvere" \
+        absent "$WORK/portable.md" "asset:rete"
+
+    "$WORK/portable-probe" "$PMD" --sections > "$WORK/portable.txt" 2>/dev/null
+    ok "quello che l'applicazione non sa scrivere resta nel file" \
+        contains "$WORK/portable.txt" "left style signature"
+
+    printf '# Solo Markdown\n' > "$WORK/non-pmd.md"
+    ok "e un file che non è PMD non viene aperto per sbaglio" \
+        sh -c '! "$0" "$1" > /dev/null 2>&1' \
+        "$WORK/portable-probe" "$WORK/non-pmd.md"
+else
+    skip "la lettura di un .pmd vero (clang non ha costruito l'arnese)"
+fi
+
+
 say "Traduzione"
 
 ok "ogni stringa inglese ha la sua traduzione italiana, e i nib pure" \

@@ -59,6 +59,7 @@
 #import "MPWebClipper.h"
 #import "MPPreviewSelection.h"
 #import "MPRichExport.h"
+#import "MPPortableMarkdown.h"
 #import "MPTextBundle.h"
 #import "MPSendTo.h"
 #import "MPInstructionFiles.h"
@@ -231,6 +232,14 @@ NS_INLINE NSString *MPRectStringForAutosaveName(NSString *name)
  * session is a lock somebody has to remember about.
  */
 @property (assign, nonatomic) BOOL readOnly;
+/** Whether this text was read out of a Portable Markdown file.
+ *
+ * It opens locked because of this: `.pmd` is a format this application can
+ * read and cannot write, and a save that turned somebody's document into
+ * plain Markdown — losing its style, its layout and its signature along
+ * the way — would be worse than not saving at all.
+ */
+@property (assign, nonatomic) BOOL cameFromPortableMarkdown;
 @property (strong, nonatomic)
     NSTitlebarAccessoryViewController *readOnlyBadge;
 /// The list of documents that cite this one, while it is open.
@@ -1496,6 +1505,15 @@ static NSString * const kMPScrollReporterSource =
         [self setupEditor:nil];
         [self redrawDivider];
         [self reloadFromLoadedString];
+
+        // A document read out of a format this application cannot write
+        // opens locked. The flag was set while reading, when this window
+        // did not yet exist, so the editor and the badge hear about it now.
+        if (self.readOnly)
+        {
+            self.editor.editable = NO;
+            [self updateReadOnlyBadge];
+        }
     }];
 }
 
@@ -1865,12 +1883,55 @@ static NSString * const kMPScrollReporterSource =
 - (BOOL)readFromData:(NSData *)data ofType:(NSString *)typeName
                error:(NSError **)outError
 {
+    // The first line rather than the type: `.pmd` is Adobe PageMaker's
+    // extension too, and a Portable Markdown file dropped on this
+    // application under any other name is still one.
+    if (MPIsPortableMarkdown(data))
+        return [self readPortableMarkdown:data error:outError];
+
     NSString *content = [[NSString alloc] initWithData:data
                                               encoding:NSUTF8StringEncoding];
     if (!content)
         return NO;
 
     self.loadedString = content;
+    [self reloadFromLoadedString];
+    return YES;
+}
+
+
+/** Opens a Portable Markdown document as the Markdown it holds.
+ *
+ * The body becomes the text, the metadata becomes front matter, and every
+ * picture written inside the file becomes the picture itself, so what the
+ * reader sees is their document and not a listing of base64. Nothing is
+ * written anywhere: the file on disk is left exactly as it was found, and
+ * the window opens locked because this application cannot write the format
+ * back.
+ */
+- (BOOL)readPortableMarkdown:(NSData *)data error:(NSError **)outError
+{
+    NSError *reading = nil;
+    MPPortableDocument *document = MPReadPortableMarkdown(data, &reading);
+    if (!document)
+    {
+        MPNote(@"portable markdown: not read, %@",
+               reading.localizedDescription);
+        if (outError)
+            *outError = reading;
+        return NO;
+    }
+
+    MPNote(@"portable markdown %@: %lu metadata, %lu assets, left behind %@",
+           document.version, (unsigned long)document.metadata.count,
+           (unsigned long)document.assets.count,
+           document.sectionsLeftBehind.count
+               ? [document.sectionsLeftBehind componentsJoinedByString:@", "]
+               : @"nothing");
+
+    self.loadedString = MPMarkdownFromPortable(document);
+    self.cameFromPortableMarkdown = YES;
+    self.readOnly = YES;
     [self reloadFromLoadedString];
     return YES;
 }

@@ -56,6 +56,15 @@ getting a document out of the app in a shape someone else can open.
   works taken apart by hand. Opening one opens the text inside it, named
   after the bundle, with the pictures resolving and saving writing back
   into it; opening a `.textpack` unpacks it next to itself first.
+* **Portable Markdown (`.pmd`), read.** A draft format that is neither an
+  archive nor a folder: one UTF-8 text file opening with `%PMD-0.1`, holding
+  its metadata, its body and every picture it uses — base64 and all — as
+  `%PMD:` sections, and closing with `%PMD:end`. Opening one shows the body
+  as Markdown, the metadata as front matter and the pictures as themselves.
+  What identifies it is that first line rather than the extension, which
+  Adobe PageMaker uses too. It opens **read only**: this application can
+  read the format and cannot write it, and a save that dropped the style,
+  the recorded layout and the signature would be worse than no save at all.
 * **A plug-in can add a format.** `MPExporterPlugIn` is a name, an extension
   and one method; the format then sits in File ▸ Export with the others.
   Exporters do not appear in the plug-ins menu — that menu is for commands —
