@@ -74,18 +74,60 @@ errore — un `asset:` che non porta a niente, una sezione fuori ordine: si
 legge lo stesso. Si fermano solo le due cose senza le quali non c'è niente
 da aprire: la riga `%PMD-` e il corpo.
 
-## Perché si apre in sola lettura
+## Due formati, e si sceglie quale
 
-Perché **questa applicazione il formato lo sa leggere e non lo sa
-scrivere**, e un salvataggio che trasformasse un `.pmd` in Markdown
-semplice si porterebbe via lo stile, l'impaginazione registrata e la firma.
-La finestra si apre con la pergamena della sola lettura in barra del
-titolo, e il file sul disco non viene toccato. Per lavorarci: Archivio ▸
-Duplica, e la copia è un documento Markdown come tutti gli altri.
+L'applicazione scrive **o** Markdown **o** PMD, mai metà dell'uno e metà
+dell'altro, e quale dei due lo decide il documento:
 
-Scrivere un `.pmd` si potrà fare quando la bozza avrà deciso cosa firma una
-firma: fino ad allora, riscriverlo vorrebbe dire rifare delle sezioni che
-nessuno sa ancora come si calcolano.
+* **⌘N** fa un documento Markdown, come sempre;
+* **⌃⌘N** (Archivio ▸ Nuovo Portable Markdown) ne fa uno che si scrive in un
+  file solo;
+* **aprire un `.pmd`** apre un documento che si scrive in PMD, e aprire un
+  `.md` uno che si scrive in Markdown.
+
+Non è una preferenza. Una preferenza vorrebbe dire che ⌘N fa cose diverse in
+giorni diversi: i due formati servono a lavori diversi, non a persone
+diverse. In barra del titolo un documento PMD porta la sua targhetta, perché
+un documento nuovo mai salvato non ha un nome che lo dica.
+
+Si cambia idea con **Archivio ▸ Scrivi come Portable Markdown…** (o ▸ Scrivi
+come Markdown…): è un salvataggio con nome nell'altro formato, e il file di
+prima resta dov'è. Complementari, appunto: Markdown è un file fra file, con
+le immagini accanto; PMD è un file solo che se le porta dietro. Lo stesso
+documento, due modi di consegnarlo.
+
+## Cosa succede quando si scrive
+
+| Nell'editor | Nel file |
+|---|---|
+| front matter | `%PMD:meta`, una riga per voce, le liste come chiavi ripetute |
+| il testo | `%PMD:body`, con una barra rovesciata in più sulle righe che sembrerebbero marcatori |
+| `![x](rete.png)` | `%PMD:asset rete.png image/png base64`, e il link diventa `asset:rete.png` |
+| `![x](data:image/png;base64,…)` | lo stesso, come sezione invece che come riga lunghissima |
+| `![x](https://…)` | resta l'indirizzo, **e l'applicazione dice quali** |
+
+Il base64 va a capo a 76 colonne: il formato ignora gli a capo, e un file di
+testo che nessuno può scorrere non è un file di testo.
+
+Un SVG entra come **testo** e non come base64 — si legge e si confronta —
+tranne quando dentro ha una riga che comincia per `%PMD:`, che chiuderebbe
+la sezione dove sta: allora entra in base64.
+
+## Quello che un file si porta dietro
+
+Aprire e salvare non deve costare niente a chi il file l'ha scritto. Quindi
+`style`, `form`, `comments` e qualunque sezione che questa applicazione non
+conosce **tornano nel file parola per parola**. Una prova lo misura nel modo
+più diretto che c'è: un `.pmd` letto e riscritto è **lo stesso file, byte
+per byte** — escape delle righe compreso, nome delle figure compreso (una
+figura che non è cambiata torna con il nome che aveva).
+
+Due sezioni fanno eccezione, e per una ragione: `layout` e `signature`
+parlano del **testo com'era**. Appena il testo cambia descrivono una cosa
+che non c'è più, e un file che dice di essere impaginato e firmato quando
+non lo è sarebbe peggio di un file che non lo dice. Vengono lasciate fuori,
+e l'applicazione **dice quali**, insieme agli indirizzi che non ha potuto
+portare dentro e alle righe di front matter che nei metadati non ci stanno.
 
 ## Quello che non c'è ancora
 
@@ -96,4 +138,5 @@ nessuno sa ancora come si calcolano.
   attributi `{#id .class}` — restano testo: è CommonMark con delle aggiunte
   che hoedown non conosce, e inventarsi una resa sarebbe peggio che
   mostrarle come sono scritte.
-* **Scrivere.** Vedi sopra.
+* **Firmare**: la sezione `signature` la bozza se la tiene da parte, e
+  finché non dice cosa firma una firma non c'è niente da implementare.

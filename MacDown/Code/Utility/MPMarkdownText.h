@@ -29,6 +29,18 @@ NSUInteger MPLineNumberForLocation(NSString *text, NSUInteger location);
  */
 NSArray<NSValue *> *MPMarkdownCodeRanges(NSString *text);
 
+/** Where each image's destination is written, in order, code left alone.
+ *
+ * Both ways a picture is written: `![alt](destination "title")`, with the
+ * destination in angle brackets or not, and the definition a reference
+ * points at, `[label]: destination`. The ranges rather than the strings,
+ * because everybody who asks is about to put something else there — a
+ * relative path, an `assets/` name, an `asset:` id.
+ *
+ * A fence explaining how to write an image is not an image.
+ */
+NSArray<NSValue *> *MPMarkdownImageDestinations(NSString *text);
+
 /// A space, a line ending, a string that is nothing but a line ending.
 BOOL MPCharacterIsWhitespace(unichar character);
 BOOL MPCharacterIsNewline(unichar character);

@@ -30,6 +30,32 @@
 }
 
 
+/** A new document written as Portable Markdown rather than as Markdown.
+ *
+ * Which of the two a document is written in is decided when it is made —
+ * ⌘N for Markdown, this for the other — or by the file that was opened.
+ * It is not a setting: a setting would mean ⌘N doing different things on
+ * different days, and the two formats are for different jobs rather than
+ * for different people.
+ */
+- (IBAction)newPortableDocument:(id)sender
+{
+    NSError *error = nil;
+    NSDocument *document = [self makeUntitledDocumentOfType:
+        @"com.portablemarkdown.pmd" error:&error];
+    if (!document)
+    {
+        MPNote(@"new portable document: %@", error.localizedDescription);
+        [self presentError:error];
+        return;
+    }
+    MPNote(@"new portable document");
+    [self addDocument:document];
+    [document makeWindowControllers];
+    [document showWindows];
+}
+
+
 /** The text file to open for a container, or nil for anything else.
  *
  * A textpack is unpacked into the folder it sits in rather than into a

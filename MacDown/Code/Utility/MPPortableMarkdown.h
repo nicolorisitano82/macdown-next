@@ -14,10 +14,9 @@
 //  What is read here is **the body**. The format's own layout document
 //  says it plainly — a program that wants the content reads the body — so
 //  the style, the recorded layout, the form, the comments and the
-//  signature stay in the file and do not come into the document. That is
-//  also why a `.pmd` opens read only: this application can read the
-//  format and cannot write it, and a save that dropped half the file
-//  would be worse than no save at all.
+//  signature stay in the file — and they are kept, so that saving the
+//  document again writes them back exactly as they were found. What this
+//  application does not understand it does not throw away.
 //
 
 #import <Cocoa/Cocoa.h>
@@ -48,6 +47,33 @@ typedef NS_ENUM(NSInteger, MPPortableMarkdownError) {
 @end
 
 
+/// A section this application does not model, kept word for word.
+@interface MPPortableSection : NSObject
+/// `style`, `layout`, `form`, `comments`, `signature`, or whatever else.
+@property (readonly, copy, nonatomic) NSString *name;
+/// The marker line and everything under it, as it is written in the file.
+@property (readonly, copy, nonatomic) NSString *text;
+@end
+
+
+/** What a file held that the document does not, kept for writing it back.
+ *
+ * A document opened out of a `.pmd` and saved again should be the same
+ * file plus the changes somebody made — not the same file minus everything
+ * this application has no opinion about.
+ */
+@interface MPPortableKeepsakes : NSObject
+@property (readonly, copy, nonatomic) NSString *version;
+@property (readonly, copy, nonatomic)
+    NSArray<MPPortableSection *> *sections;
+/// The pictures as they were written, with the names the file gave them:
+/// a picture that comes back unchanged goes back under its own name.
+@property (readonly, copy, nonatomic) NSArray<MPPortableAsset *> *assets;
+/// The body as it was read, so that writing can tell whether it changed.
+@property (readonly, copy, nonatomic) NSString *body;
+@end
+
+
 /// A `.pmd` read: its version, its metadata, its body, its pictures.
 @interface MPPortableDocument : NSObject
 
@@ -69,6 +95,9 @@ typedef NS_ENUM(NSInteger, MPPortableMarkdownError) {
 /// the document — `style`, `layout`, `form`, `comments`, `signature` — in
 /// order, each named once.
 @property (readonly, copy, nonatomic) NSArray<NSString *> *sectionsLeftBehind;
+
+/// What this application does not model, for writing the file back.
+@property (readonly, nonatomic) MPPortableKeepsakes *keepsakes;
 
 /// The picture by that name, or nil.
 - (MPPortableAsset *)assetNamed:(NSString *)identifier;
@@ -113,3 +142,43 @@ extern MPPortableDocument *MPReadPortableMarkdown(NSData *data,
  * it is missing is more honest than showing a broken image.
  */
 extern NSString *MPMarkdownFromPortable(MPPortableDocument *document);
+
+
+/// What came of writing a document out as Portable Markdown.
+@interface MPPortableWriting : NSObject
+/// The file, ready to be written to disk.
+@property (readonly, copy, nonatomic) NSData *data;
+/// The pictures that stayed addresses, in order, each named once.
+///
+/// The format says every image must be an `asset:` of the file, so a
+/// picture kept on the web makes a file that `pmd check` will complain
+/// about. Writing it anyway and saying which ones beats dropping
+/// somebody's pictures without telling them.
+@property (readonly, copy, nonatomic) NSArray<NSString *> *addressesKept;
+/// The front-matter lines that could not become metadata, as written.
+@property (readonly, copy, nonatomic) NSArray<NSString *> *metadataLeftOut;
+/// The sections that were not written back, by name.
+///
+/// A recorded layout and a signature are *about* a body: once the text has
+/// changed they describe something that is no longer there, and keeping
+/// them would make a file claiming to be laid out and signed when it is
+/// neither. Everything else this application does not model is written
+/// back word for word.
+@property (readonly, copy, nonatomic) NSArray<NSString *> *sectionsDropped;
+@end
+
+
+/** The document written as Portable Markdown.
+ *
+ * The front matter becomes `%PMD:meta`, the text becomes `%PMD:body` with
+ * the lines that would read as markers escaped, and every picture the
+ * document points at — a file beside it, or a `data:` URL in the text —
+ * becomes an `%PMD:asset` section of its own, with the link pointed at it.
+ * One file, carrying everything, which is what the format is for.
+ *
+ * `kept` is what a `.pmd` this document came from held and this one does
+ * not model; nil for a document that was Markdown until now.
+ */
+extern MPPortableWriting *MPWritePortableMarkdown(NSString *markdown,
+                                                  NSURL *documentURL,
+                                                  MPPortableKeepsakes *kept);

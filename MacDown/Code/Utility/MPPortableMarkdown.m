@@ -5,6 +5,8 @@
 
 #import "MPPortableMarkdown.h"
 
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
 #import "MPMarkdownText.h"
 
 
@@ -33,12 +35,44 @@ static const NSUInteger kMPHeaderBytes = 64;
 @end
 
 
+@interface MPPortableSection ()
+@property (copy, nonatomic) NSString *name;
+@property (copy, nonatomic) NSString *text;
+@end
+
+@implementation MPPortableSection
+@end
+
+
+@interface MPPortableKeepsakes ()
+@property (copy, nonatomic) NSString *version;
+@property (copy, nonatomic) NSArray<MPPortableSection *> *sections;
+@property (copy, nonatomic) NSArray<MPPortableAsset *> *assets;
+@property (copy, nonatomic) NSString *body;
+@end
+
+@implementation MPPortableKeepsakes
+@end
+
+
+@interface MPPortableWriting ()
+@property (copy, nonatomic) NSData *data;
+@property (copy, nonatomic) NSArray<NSString *> *addressesKept;
+@property (copy, nonatomic) NSArray<NSString *> *metadataLeftOut;
+@property (copy, nonatomic) NSArray<NSString *> *sectionsDropped;
+@end
+
+@implementation MPPortableWriting
+@end
+
+
 @interface MPPortableDocument ()
 @property (copy, nonatomic) NSString *version;
 @property (copy, nonatomic) NSArray<NSArray<NSString *> *> *metadata;
 @property (copy, nonatomic) NSString *body;
 @property (copy, nonatomic) NSArray<MPPortableAsset *> *assets;
 @property (copy, nonatomic) NSArray<NSString *> *sectionsLeftBehind;
+@property (strong, nonatomic) MPPortableKeepsakes *keepsakes;
 @end
 
 
@@ -273,9 +307,11 @@ MPPortableDocument *MPReadPortableMarkdown(NSData *data, NSError **error)
     NSMutableArray<NSArray<NSString *> *> *metadata = [NSMutableArray array];
     NSMutableArray<MPPortableAsset *> *assets = [NSMutableArray array];
     NSMutableArray<NSString *> *left = [NSMutableArray array];
+    NSMutableArray<MPPortableSection *> *kept = [NSMutableArray array];
     __block NSMutableArray<NSString *> *body = nil;
 
     __block NSString *section = nil;    // the one being read
+    __block NSString *marker = nil;     // its line, word for word
     __block NSString *arguments = @"";
     __block NSMutableArray<NSString *> *content = nil;
 
@@ -320,12 +356,21 @@ MPPortableDocument *MPReadPortableMarkdown(NSData *data, NSError **error)
                 [assets addObject:asset];
             }
         }
-        else if (section.length && ![section isEqualToString:@"end"]
-                     && ![left containsObject:section])
+        else if (section.length && ![section isEqualToString:@"end"])
         {
-            [left addObject:section];
+            // Kept word for word: what this application has no opinion
+            // about it has no business rewriting either.
+            MPPortableSection *keepsake = [[MPPortableSection alloc] init];
+            keepsake.name = section;
+            keepsake.text = [marker stringByAppendingString:
+                content.count ? [@"\n" stringByAppendingString:
+                                     MPSectionText(content)] : @"\n"];
+            [kept addObject:keepsake];
+            if (![left containsObject:section])
+                [left addObject:section];
         }
         section = nil;
+        marker = nil;
         content = nil;
         arguments = @"";
     };
@@ -341,6 +386,7 @@ MPPortableDocument *MPReadPortableMarkdown(NSData *data, NSError **error)
             if ([name isEqualToString:@"end"])
                 break;              // and whatever follows is not read
             section = name;
+            marker = line;
             arguments = said;
             content = [NSMutableArray array];
             continue;
@@ -361,6 +407,13 @@ MPPortableDocument *MPReadPortableMarkdown(NSData *data, NSError **error)
     document.assets = assets;
     document.sectionsLeftBehind = left;
     document.body = MPUnescapedBody(body);
+
+    MPPortableKeepsakes *keepsakes = [[MPPortableKeepsakes alloc] init];
+    keepsakes.version = document.version;
+    keepsakes.sections = kept;
+    keepsakes.assets = assets;
+    keepsakes.body = document.body;
+    document.keepsakes = keepsakes;
     return document;
 }
 
@@ -485,4 +538,432 @@ NSString *MPMarkdownFromPortable(MPPortableDocument *document)
     if (![markdown hasSuffix:@"\n"])
         markdown = [markdown stringByAppendingString:@"\n"];
     return markdown;
+}
+
+
+#pragma mark - Writing one
+
+/// The escaping put back: a line that would read as a section marker is
+/// written with one backslash more than it has.
+static NSString *MPEscapedBody(NSString *body)
+{
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSString *line in [body componentsSeparatedByString:@"\n"])
+    {
+        NSUInteger backslashes = 0;
+        while (backslashes < line.length
+               && [line characterAtIndex:backslashes] == '\\')
+        {
+            backslashes++;
+        }
+        if ([[line substringFromIndex:backslashes] hasPrefix:kMPMarker])
+            [out addObject:[@"\\" stringByAppendingString:line]];
+        else
+            [out addObject:line];
+    }
+    return [out componentsJoinedByString:@"\n"];
+}
+
+
+/// A name an asset can be called by: lowercase, and nothing in it that the
+/// format would refuse.
+static NSString *MPAssetIdentifier(NSString *name,
+                                   NSSet<NSString *> *taken)
+{
+    NSMutableString *slug = [NSMutableString string];
+    for (NSUInteger i = 0; i < name.length; i++)
+    {
+        unichar c = [name.lowercaseString characterAtIndex:i];
+        BOOL fits = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+            || c == '.' || c == '_' || c == '-';
+        [slug appendFormat:@"%C", fits ? c : (unichar)'-'];
+    }
+    // It has to start with a letter or a digit.
+    while (slug.length)
+    {
+        unichar c = [slug characterAtIndex:0];
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            break;
+        [slug deleteCharactersInRange:NSMakeRange(0, 1)];
+    }
+    if (!slug.length)
+        [slug setString:@"asset"];
+
+    NSString *candidate = slug;
+    NSUInteger attempt = 2;
+    while ([taken containsObject:candidate])
+        candidate = [NSString stringWithFormat:@"%@-%lu", slug,
+                     (unsigned long)attempt++];
+    return candidate;
+}
+
+
+/// What kind of file that is, asked of the system rather than of a list.
+static NSString *MPMediaTypeForFile(NSURL *file)
+{
+    UTType *type = nil;
+    [file getResourceValue:&type forKey:NSURLContentTypeKey error:NULL];
+    if (!type)
+        type = [UTType typeWithFilenameExtension:file.pathExtension];
+    return type.preferredMIMEType ?: @"application/octet-stream";
+}
+
+
+/// The bytes behind a `data:` URL, and what it says they are.
+static NSData *MPDataFromDataURL(NSString *url, NSString **mediaType)
+{
+    NSRange comma = [url rangeOfString:@","];
+    if (![url hasPrefix:@"data:"] || comma.location == NSNotFound)
+        return nil;
+
+    NSString *head = [url substringWithRange:NSMakeRange(5,
+        comma.location - 5)];
+    NSString *payload = [url substringFromIndex:NSMaxRange(comma)];
+    BOOL base64 = [head hasSuffix:@";base64"];
+    if (base64)
+        head = [head substringToIndex:head.length - @";base64".length];
+
+    NSString *kind = head.length ? [head componentsSeparatedByString:@";"][0]
+                                 : @"text/plain";
+    if (mediaType)
+        *mediaType = kind;
+
+    if (base64)
+    {
+        return [[NSData alloc] initWithBase64EncodedString:payload
+            options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    }
+    NSString *text = [payload stringByRemovingPercentEncoding] ?: payload;
+    return [text dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+
+/// base64 in lines a text editor can live with. The format ignores the
+/// line breaks, and a file nobody can scroll through is not a text file.
+static NSString *MPWrapped(NSString *base64)
+{
+    static const NSUInteger width = 76;
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSUInteger i = 0; i < base64.length; i += width)
+    {
+        [lines addObject:[base64 substringWithRange:NSMakeRange(i,
+            MIN(width, base64.length - i))]];
+    }
+    return [lines componentsJoinedByString:@"\n"];
+}
+
+
+/// Whether those bytes can be written as text in an asset section: valid
+/// UTF-8, and no line in them that would read as a marker.
+static NSString *MPAssetAsText(NSData *data, NSString *mediaType)
+{
+    BOOL textual = [mediaType isEqualToString:@"image/svg+xml"]
+        || [mediaType hasPrefix:@"text/"];
+    if (!textual)
+        return nil;
+
+    NSString *text = [[NSString alloc] initWithData:data
+                                           encoding:NSUTF8StringEncoding];
+    if (!text)
+        return nil;
+    for (NSString *line in [text componentsSeparatedByString:@"\n"])
+    {
+        // An asset section has no escaping of its own, so a line like this
+        // would end the section where it stands.
+        if ([line hasPrefix:kMPMarker])
+            return nil;
+    }
+    return text;
+}
+
+
+/// One metadata entry from a front-matter line, or nil with the line.
+static NSArray<NSString *> *MPMetadataFromFrontMatterLine(NSString *line,
+                                                          NSString *key)
+{
+    NSString *trimmed = [line stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceCharacterSet]];
+    NSString *value = key ? trimmed : nil;
+
+    if (key)
+    {
+        if (![value hasPrefix:@"- "])
+            return nil;
+        value = [value substringFromIndex:2];
+    }
+    else
+    {
+        NSRange colon = [trimmed rangeOfString:@":"];
+        if (colon.location == NSNotFound || colon.location == 0)
+            return nil;
+        key = [trimmed substringToIndex:colon.location];
+        value = [[trimmed substringFromIndex:NSMaxRange(colon)]
+            stringByTrimmingCharactersInSet:
+                [NSCharacterSet whitespaceCharacterSet]];
+    }
+
+    // The format's keys are lowercase with dashes; `Title` and `my_key` are
+    // the two ways a front matter usually differs, and both convert.
+    key = [key.lowercaseString stringByReplacingOccurrencesOfString:@"_"
+                                                         withString:@"-"];
+    NSArray<NSString *> *entry = MPMetadataEntry(
+        [NSString stringWithFormat:@"%@: %@", key, value]);
+    if (!entry)
+        return nil;
+
+    // A value YAML would have quoted comes back without its quotes.
+    NSString *written = entry[1];
+    if (written.length > 1
+            && (([written hasPrefix:@"\""] && [written hasSuffix:@"\""])
+                || ([written hasPrefix:@"'"] && [written hasSuffix:@"'"])))
+    {
+        written = [written substringWithRange:NSMakeRange(1,
+            written.length - 2)];
+        written = [written stringByReplacingOccurrencesOfString:@"\\\""
+                                                     withString:@"\""];
+        written = [written stringByReplacingOccurrencesOfString:@"\\\\"
+                                                     withString:@"\\"];
+    }
+    return written.length ? @[entry[0], written] : nil;
+}
+
+
+MPPortableWriting *MPWritePortableMarkdown(NSString *markdown,
+                                            NSURL *documentURL,
+                                            MPPortableKeepsakes *kept)
+{
+    markdown = markdown ?: @"";
+    MPPortableWriting *writing = [[MPPortableWriting alloc] init];
+    NSMutableArray<NSArray<NSString *> *> *metadata = [NSMutableArray array];
+    NSMutableArray<NSString *> *leftOut = [NSMutableArray array];
+
+    // The front matter, if the document opens with one, in the order it is
+    // written: the format keeps that order and so does this.
+    NSString *body = markdown;
+    if ([markdown hasPrefix:@"---\n"])
+    {
+        NSArray<NSString *> *lines =
+            [markdown componentsSeparatedByString:@"\n"];
+        NSUInteger end = NSNotFound;
+        for (NSUInteger i = 1; i < lines.count; i++)
+        {
+            if ([lines[i] isEqualToString:@"---"]
+                    || [lines[i] isEqualToString:@"..."])
+            {
+                end = i;
+                break;
+            }
+        }
+        if (end != NSNotFound)
+        {
+            NSString *underKey = nil;
+            for (NSUInteger i = 1; i < end; i++)
+            {
+                NSString *line = lines[i];
+                if (![line stringByTrimmingCharactersInSet:
+                        [NSCharacterSet whitespaceCharacterSet]].length)
+                    continue;
+
+                BOOL indented = [line hasPrefix:@" "]
+                    || [line hasPrefix:@"\t"];
+                NSArray<NSString *> *entry =
+                    MPMetadataFromFrontMatterLine(line, underKey);
+                if (!entry && underKey && !indented)
+                {
+                    underKey = nil;     // the list ended; read it as a key
+                    entry = MPMetadataFromFrontMatterLine(line, nil);
+                }
+                if (!entry && indented)
+                {
+                    // A map inside a map: PMD's metadata is one line per
+                    // entry and has nowhere to put this.
+                    underKey = nil;
+                    [leftOut addObject:line];
+                    continue;
+                }
+                if (entry)
+                {
+                    [metadata addObject:entry];
+                    continue;
+                }
+
+                // `author:` with its values on the lines below it.
+                NSString *trimmed = [line stringByTrimmingCharactersInSet:
+                    [NSCharacterSet whitespaceCharacterSet]];
+                if ([trimmed hasSuffix:@":"] && trimmed.length > 1)
+                {
+                    underKey = [trimmed substringToIndex:trimmed.length - 1];
+                    continue;
+                }
+                underKey = nil;
+                [leftOut addObject:line];
+            }
+            NSArray<NSString *> *rest = [lines
+                subarrayWithRange:NSMakeRange(end + 1,
+                                              lines.count - end - 1)];
+            body = [rest componentsJoinedByString:@"\n"];
+            while ([body hasPrefix:@"\n"])
+                body = [body substringFromIndex:1];
+        }
+    }
+
+    // The pictures, each one written into the file and pointed at.
+    NSMutableArray<NSString *> *addresses = [NSMutableArray array];
+    NSMutableArray<NSString *> *sections = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSString *> *bySource =
+        [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *taken = [NSMutableSet set];
+    NSMutableString *out = [body mutableCopy];
+
+    // Back to front, so each replacement leaves the earlier ranges valid.
+    NSArray<NSValue *> *places = MPMarkdownImageDestinations(body);
+    for (NSValue *place in places.reverseObjectEnumerator)
+    {
+        NSRange range = place.rangeValue;
+        NSString *destination = [body substringWithRange:range];
+        if ([destination hasPrefix:@"asset:"] || [destination hasPrefix:@"#"])
+            continue;
+
+        NSString *lower = destination.lowercaseString;
+        if ([lower hasPrefix:@"http://"] || [lower hasPrefix:@"https://"]
+                || [lower hasPrefix:@"//"])
+        {
+            if (![addresses containsObject:destination])
+                [addresses insertObject:destination atIndex:0];
+            continue;           // an address stays an address, and is said
+        }
+
+        NSData *data = nil;
+        NSString *mediaType = nil;
+        NSString *source = destination;
+        NSString *name = nil;
+
+        if ([lower hasPrefix:@"data:"])
+        {
+            data = MPDataFromDataURL(destination, &mediaType);
+            source = [destination substringToIndex:MIN(destination.length,
+                                                       256u)];
+            name = @"picture";
+        }
+        else
+        {
+            NSString *path = [destination stringByRemovingPercentEncoding]
+                ?: destination;
+            NSURL *file = [path hasPrefix:@"/"]
+                ? [NSURL fileURLWithPath:path]
+                : [NSURL URLWithString:
+                       [path stringByAddingPercentEncodingWithAllowedCharacters:
+                           [NSCharacterSet URLPathAllowedCharacterSet]] ?: path
+                   relativeToURL:documentURL];
+            file = file.URLByStandardizingPath.absoluteURL;
+            if (!file.isFileURL)
+                continue;
+            data = [NSData dataWithContentsOfURL:file];
+            if (!data)
+                continue;       // not there: the link stays as written
+            mediaType = MPMediaTypeForFile(file);
+            source = file.path;
+            name = file.lastPathComponent;
+        }
+        if (!data.length)
+            continue;
+
+        NSString *identifier = bySource[source];
+        if (!identifier)
+        {
+            // The same bytes as one the file already had: it goes back
+            // under its own name, so a document read and written again is
+            // the file it was.
+            for (MPPortableAsset *asset in kept.assets)
+            {
+                if ([asset.data isEqualToData:data]
+                        && ![taken containsObject:asset.identifier])
+                {
+                    identifier = asset.identifier;
+                    mediaType = asset.mediaType.length ? asset.mediaType
+                                                        : mediaType;
+                    break;
+                }
+            }
+            if (!identifier)
+                identifier = MPAssetIdentifier(name, taken);
+            [taken addObject:identifier];
+            bySource[source] = identifier;
+
+            NSString *text = MPAssetAsText(data, mediaType);
+            NSString *section = text
+                ? [NSString stringWithFormat:@"%@asset %@ %@ utf8\n%@",
+                   kMPMarker, identifier, mediaType, text]
+                : [NSString stringWithFormat:@"%@asset %@ %@ base64\n%@\n",
+                   kMPMarker, identifier, mediaType,
+                   MPWrapped([data base64EncodedStringWithOptions:0])];
+            if (![section hasSuffix:@"\n"])
+                section = [section stringByAppendingString:@"\n"];
+            [sections insertObject:section atIndex:0];
+        }
+        [out replaceCharactersInRange:range withString:
+            [@"asset:" stringByAppendingString:identifier]];
+    }
+    body = out;
+
+    // A layout and a signature are about a body. Once the text has moved,
+    // they describe something that is not there any more.
+    NSMutableArray<NSString *> *dropped = [NSMutableArray array];
+    NSString *(^ended)(NSString *) = ^NSString *(NSString *text) {
+        return (!text.length || [text hasSuffix:@"\n"])
+            ? text : [text stringByAppendingString:@"\n"];
+    };
+    BOOL bodyIsAsItWasRead = kept.body
+        && [ended(kept.body) isEqualToString:ended(body)];
+
+    NSMutableString *file = [NSMutableString stringWithFormat:@"%@%@\n",
+        kMPHeader, kept.version.length ? kept.version : @"0.1"];
+    [file appendFormat:@"%@meta\n", kMPMarker];
+    for (NSArray<NSString *> *entry in metadata)
+        [file appendFormat:@"%@: %@\n", entry[0], entry[1]];
+
+    [file appendFormat:@"%@body\n", kMPMarker];
+    NSString *escaped = MPEscapedBody(body);
+    [file appendString:escaped];
+    if (escaped.length && ![escaped hasSuffix:@"\n"])
+        [file appendString:@"\n"];
+
+    // The order the format asks for: style, then the assets, then the rest.
+    void (^appendKept)(NSArray<NSString *> *) = ^(NSArray<NSString *> *names) {
+        for (MPPortableSection *section in kept.sections)
+        {
+            if (![names containsObject:section.name])
+                continue;
+            BOOL aboutTheBody = [section.name isEqualToString:@"layout"]
+                || [section.name isEqualToString:@"signature"];
+            if (aboutTheBody && !bodyIsAsItWasRead)
+            {
+                if (![dropped containsObject:section.name])
+                    [dropped addObject:section.name];
+                continue;
+            }
+            [file appendString:section.text];
+        }
+    };
+    appendKept(@[@"style"]);
+    for (NSString *section in sections)
+        [file appendString:section];
+    appendKept(@[@"layout", @"form", @"comments", @"signature"]);
+
+    NSMutableArray<NSString *> *others = [NSMutableArray array];
+    for (MPPortableSection *section in kept.sections)
+    {
+        if (![@[@"style", @"layout", @"form", @"comments", @"signature"]
+                containsObject:section.name])
+            [others addObject:section.name];
+    }
+    appendKept(others);
+
+    [file appendFormat:@"%@end\n", kMPMarker];
+
+    writing.data = [file dataUsingEncoding:NSUTF8StringEncoding];
+    writing.addressesKept = addresses;
+    writing.metadataLeftOut = leftOut;
+    writing.sectionsDropped = dropped;
+    return writing;
 }

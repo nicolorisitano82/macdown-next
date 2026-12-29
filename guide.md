@@ -493,18 +493,28 @@ clipboard, if there is one — and writes the page as a Markdown file.
   opened out of a temporary folder is a document whose next save goes
   somewhere nobody will look again. An archive naming a path of its own
   (`../somewhere`) is refused whole rather than partly unpacked.
-- **Portable Markdown (`.pmd`) opens, as the document it holds.** PMD is a
-  draft format that is one text file rather than a container: `%PMD-0.1` on
-  the first line, `%PMD:end` on the last, and in between the metadata, the
-  body, and every picture the document uses written into the file in
-  base64. Opening one gives you the body as Markdown, the metadata as front
-  matter — repeated keys becoming a list — and the pictures as themselves,
-  with nothing written beside the file you opened. The style, the recorded
-  layout, the form, the comments and the signature stay in the file: the
-  window opens **read only**, because this application reads the format and
-  cannot write it. File ▸ Duplicate gives you an ordinary Markdown document
-  to work in. A picture whose section is missing keeps its `asset:` name,
-  which is more honest than a broken image.
+- **Portable Markdown (`.pmd`) is the other format a document can be written
+  in.** PMD is one text file rather than a container: `%PMD-0.1` on the
+  first line, `%PMD:end` on the last, and in between the metadata, the body,
+  and every picture the document uses written into the file in base64.
+  Opening one gives you the body as Markdown, the metadata as front matter —
+  repeated keys becoming a list — and the pictures as themselves, with
+  nothing written beside the file you opened; saving puts them back where
+  they were.
+- **One document, one format, chosen rather than configured.** ⌘N makes a
+  Markdown document and ⌃⌘N a Portable Markdown one; opening a file gives
+  you the format that file is in; **File ▸ Write as Portable Markdown…** (or
+  ▸ Write as Markdown…) changes it by saving a file of its own in the other
+  one, leaving the first where it is. The two are complementary: Markdown is
+  a file among files with its pictures beside it, Portable Markdown is one
+  file that carries them.
+- **What a `.pmd` brought with it goes back into it.** The style, a form,
+  the comments and any section this application does not model are written
+  back word for word — a file read and written again is the same file, byte
+  for byte. A recorded layout and a signature describe the text *as it was*,
+  so those two are left out once the text has changed, and the application
+  says so, along with any picture kept on the web (the format wants every
+  picture inside the file) and any front matter too nested to be metadata.
 - **Pictures kept on the web travel too.** A .docx and an EPUB are packages,
   so a picture they do not carry is a picture nobody sees. Both exports
   fetch the remote ones first, with a sheet while they wait and a count of

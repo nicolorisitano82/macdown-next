@@ -204,6 +204,12 @@ NS_INLINE NSString *MPRectStringForAutosaveName(NSString *name)
 @end
 
 
+/// The two formats a document is written in. Markdown is the one it has
+/// always written; Portable Markdown is one file carrying its pictures too.
+NSString * const kMPMarkdownType = @"net.daringfireball.markdown";
+NSString * const kMPPortableMarkdownType = @"com.portablemarkdown.pmd";
+
+
 @interface MPDocument ()
     <NSSplitViewDelegate, NSTextViewDelegate, NSWindowDelegate,
      MPSidebarControllerDelegate,
@@ -239,9 +245,17 @@ NS_INLINE NSString *MPRectStringForAutosaveName(NSString *name)
  * plain Markdown — losing its style, its layout and its signature along
  * the way — would be worse than not saving at all.
  */
-@property (assign, nonatomic) BOOL cameFromPortableMarkdown;
+/// What the `.pmd` this document came from held and this one does not
+/// model, so that writing it again does not throw it away.
+@property (strong, nonatomic) MPPortableKeepsakes *portableKeepsakes;
+/// What came of writing it last, so an explicit save can say what the
+/// format could not take with it.
+@property (strong, nonatomic) MPPortableWriting *portableWriting;
 @property (strong, nonatomic)
     NSTitlebarAccessoryViewController *readOnlyBadge;
+/// The mark in the title bar that says which format this is written in.
+@property (strong, nonatomic)
+    NSTitlebarAccessoryViewController *formatBadge;
 /// The list of documents that cite this one, while it is open.
 @property (strong, nonatomic) NSPopover *backlinkPopover;
 @property (strong, nonatomic) NSPopover *instructionsPopover;
@@ -1506,9 +1520,10 @@ static NSString * const kMPScrollReporterSource =
         [self redrawDivider];
         [self reloadFromLoadedString];
 
-        // A document read out of a format this application cannot write
-        // opens locked. The flag was set while reading, when this window
-        // did not yet exist, so the editor and the badge hear about it now.
+        // Which format this document is written in was decided while
+        // reading it, or when it was made, and in both cases before this
+        // window existed.
+        [self updateFormatBadge];
         if (self.readOnly)
         {
             self.editor.editable = NO;
@@ -1828,7 +1843,27 @@ static NSString * const kMPScrollReporterSource =
 
 + (NSArray *)writableTypes
 {
-    return @[@"net.daringfireball.markdown"];
+    return @[kMPMarkdownType, kMPPortableMarkdownType];
+}
+
+
+/** Whether this document is written as Portable Markdown.
+ *
+ * The document's own type and nothing else: macOS keeps it right across
+ * opening, Save As and Duplicate, and a second flag beside it would be a
+ * second thing to keep right.
+ */
+- (BOOL)writesPortableMarkdown
+{
+    return [self.fileType isEqualToString:kMPPortableMarkdownType];
+}
+
+
+/// One format per document: the panel offers the one it is written in.
+- (NSArray<NSString *> *)writableTypesForSaveOperation:(NSSaveOperationType)op
+{
+    return @[self.writesPortableMarkdown ? kMPPortableMarkdownType
+                                         : kMPMarkdownType];
 }
 
 - (BOOL)isDocumentEdited
@@ -1861,7 +1896,23 @@ static NSString * const kMPScrollReporterSource =
 
 - (NSData *)dataOfType:(NSString *)typeName error:(NSError **)outError
 {
-    return [self.editor.string dataUsingEncoding:NSUTF8StringEncoding];
+    if (![typeName isEqualToString:kMPPortableMarkdownType])
+        return [self.editor.string dataUsingEncoding:NSUTF8StringEncoding];
+
+    // Nothing is said here about what the format could not take with it:
+    // this runs on every autosave, and a sheet that appears while somebody
+    // is typing is a sheet nobody reads. The explicit save says it.
+    MPPortableWriting *writing = MPWritePortableMarkdown(
+        self.editor.string ?: @"", self.fileURL, self.portableKeepsakes);
+    self.portableWriting = writing;
+    MPNote(@"portable markdown written: %lu addresses kept, %lu metadata "
+           @"lines out, dropped %@",
+           (unsigned long)writing.addressesKept.count,
+           (unsigned long)writing.metadataLeftOut.count,
+           writing.sectionsDropped.count
+               ? [writing.sectionsDropped componentsJoinedByString:@", "]
+               : @"nothing");
+    return writing.data;
 }
 
 /** What to call this document.
@@ -1905,9 +1956,10 @@ static NSString * const kMPScrollReporterSource =
  * The body becomes the text, the metadata becomes front matter, and every
  * picture written inside the file becomes the picture itself, so what the
  * reader sees is their document and not a listing of base64. Nothing is
- * written anywhere: the file on disk is left exactly as it was found, and
- * the window opens locked because this application cannot write the format
- * back.
+ * written anywhere beside it. What the file held and this application does
+ * not model — the style, a recorded layout, a form, the comments, the
+ * reserved signature — is kept, and goes back into the file when the
+ * document is saved.
  */
 - (BOOL)readPortableMarkdown:(NSData *)data error:(NSError **)outError
 {
@@ -1930,8 +1982,7 @@ static NSString * const kMPScrollReporterSource =
                : @"nothing");
 
     self.loadedString = MPMarkdownFromPortable(document);
-    self.cameFromPortableMarkdown = YES;
-    self.readOnly = YES;
+    self.portableKeepsakes = document.keepsakes;
     [self reloadFromLoadedString];
     return YES;
 }
@@ -1954,11 +2005,13 @@ static NSString * const kMPScrollReporterSource =
     }
     else
     {
-        // Suggest a file name for new documents.
+        // Suggest a file name for new documents, in the format this one
+        // is written in.
+        NSString *extension = self.writesPortableMarkdown ? @"pmd" : @"md";
         NSString *fileName = self.presumedFileName;
-        if (fileName && ![fileName hasExtension:@"md"])
+        if (fileName && ![fileName hasExtension:extension])
         {
-            fileName = [fileName stringByAppendingPathExtension:@"md"];
+            fileName = [fileName stringByAppendingPathExtension:extension];
             savePanel.nameFieldStringValue = fileName;
         }
     }
@@ -2047,6 +2100,12 @@ NS_INLINE BOOL MPIsWritingCommandAction(SEL action)
 {
     BOOL result = [super validateUserInterfaceItem:item];
     SEL action = item.action;
+
+    // One format per document: the command offered is the other one.
+    if (action == @selector(writeAsPortableMarkdown:))
+        return !self.writesPortableMarkdown;
+    if (action == @selector(writeAsMarkdown:))
+        return self.writesPortableMarkdown;
 
     if (MPIsWritingCommandAction(action))
     {
@@ -4458,6 +4517,98 @@ static NSString * const kMPDocxHeadingToken = @"MPHDGPLACEHOLDER";
 {
     [self exportRichTextOfKind:MPRichExportRTF];
 }
+
+/** Writes this document in the other format from now on.
+ *
+ * The two are complementary rather than alternative: Markdown is a file
+ * among files, with its pictures beside it, and Portable Markdown is one
+ * file carrying them. A document is written in one of them, and this is
+ * how it changes — by saving it, under a name of its own, in the other.
+ * The file it came from is left where it is.
+ */
+- (IBAction)writeAsPortableMarkdown:(id)sender
+{
+    [self writeInFormat:kMPPortableMarkdownType];
+}
+
+
+- (IBAction)writeAsMarkdown:(id)sender
+{
+    [self writeInFormat:kMPMarkdownType];
+}
+
+
+- (void)writeInFormat:(NSString *)type
+{
+    NSString *previous = self.fileType ?: kMPMarkdownType;
+    if ([previous isEqualToString:type])
+        return;
+
+    // The type decides what the panel offers and what dataOfType: writes,
+    // so it is set first and put back if nobody saves anything.
+    self.fileType = type;
+    MPNote(@"writing as %@", type);
+    [self runModalSavePanelForSaveOperation:NSSaveAsOperation delegate:self
+        didSaveSelector:@selector(document:didWriteInFormat:contextInfo:)
+            contextInfo:(void *)CFBridgingRetain(previous)];
+}
+
+
+- (void)document:(NSDocument *)document didWriteInFormat:(BOOL)didSave
+     contextInfo:(void *)contextInfo
+{
+    NSString *previous = CFBridgingRelease(contextInfo);
+    if (!didSave)
+    {
+        self.fileType = previous;       // the panel was closed, not used
+        return;
+    }
+    [self updateFormatBadge];
+    [self sayWhatTheFormatLeftOut];
+}
+
+
+/// What the format could not take with it, said once, when the reader
+/// chose it — not on every save, and never while they are typing.
+- (void)sayWhatTheFormatLeftOut
+{
+    MPPortableWriting *writing = self.portableWriting;
+    if (!self.writesPortableMarkdown || !writing)
+        return;
+
+    NSMutableArray<NSString *> *said = [NSMutableArray array];
+    if (writing.addressesKept.count)
+    {
+        [said addObject:[NSString stringWithFormat:NSLocalizedString(
+            @"The format wants every picture inside the file. These are "
+            @"addresses, and they stayed addresses:\n%@",
+            @"Images that could not be written into a .pmd"),
+            [writing.addressesKept componentsJoinedByString:@"\n"]]];
+    }
+    if (writing.metadataLeftOut.count)
+    {
+        [said addObject:[NSString stringWithFormat:NSLocalizedString(
+            @"The format's metadata is one key and one value per line. "
+            @"These lines of front matter have no place in it:\n%@",
+            @"Front matter that could not become PMD metadata"),
+            [writing.metadataLeftOut componentsJoinedByString:@"\n"]]];
+    }
+    if (writing.sectionsDropped.count)
+    {
+        [said addObject:[NSString stringWithFormat:NSLocalizedString(
+            @"A recorded layout and a signature describe the text as it "
+            @"was. The text has changed, so these were left out: %@",
+            @"Sections dropped because the body changed"),
+            [writing.sectionsDropped componentsJoinedByString:@", "]]];
+    }
+    if (!said.count)
+        return;
+
+    [self say:NSLocalizedString(@"What Portable Markdown could not carry",
+            @"Title of the report after writing a .pmd")
+         text:[said componentsJoinedByString:@"\n\n"]];
+}
+
 
 - (IBAction)exportTextBundle:(id)sender
 {
@@ -7441,6 +7592,54 @@ NS_INLINE NSString *MPHexForColour(NSColor *colour)
     [self updateReadOnlyBadge];
     MPNote(@"read only: %@", self.readOnly ? @"on" : @"off");
 }
+
+/** The mark that says this document is written as Portable Markdown.
+ *
+ * A `.pmd` on disk says so in its name; a new document that has never been
+ * saved says nothing at all, and «which of the two am I writing?» is a
+ * question worth answering without opening a menu.
+ */
+- (void)updateFormatBadge
+{
+    NSWindow *window = self.windowForSheet;
+    if (!window)
+        return;
+
+    if (!self.formatBadge)
+    {
+        if (!self.writesPortableMarkdown)
+            return;                 // nothing to make, nothing to show
+
+        NSTextField *label = [NSTextField labelWithString:@"PMD"];
+        label.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+        label.textColor = [NSColor secondaryLabelColor];
+        label.frame = NSMakeRect(22.0, 4.0, 34.0, 16.0);
+        label.toolTip = NSLocalizedString(
+            @"Written as Portable Markdown: one file, pictures included",
+            @"Tooltip on the badge that says which format is written");
+
+        NSImageView *mark = [NSImageView imageViewWithImage:
+            [NSImage imageWithSystemSymbolName:@"shippingbox"
+                      accessibilityDescription:nil]
+                ?: [NSImage imageNamed:NSImageNameMultipleDocuments]];
+        mark.contentTintColor = [NSColor secondaryLabelColor];
+        mark.frame = NSMakeRect(4.0, 4.0, 16.0, 16.0);
+
+        NSView *holder = [[NSView alloc] initWithFrame:
+            NSMakeRect(0.0, 0.0, 60.0, 24.0)];
+        [holder addSubview:mark];
+        [holder addSubview:label];
+
+        NSTitlebarAccessoryViewController *badge =
+            [[NSTitlebarAccessoryViewController alloc] init];
+        badge.view = holder;
+        badge.layoutAttribute = NSLayoutAttributeRight;
+        self.formatBadge = badge;
+        [window addTitlebarAccessoryViewController:badge];
+    }
+    self.formatBadge.hidden = !self.writesPortableMarkdown;
+}
+
 
 /// The badge in the title bar, made once and hidden when it is not wanted.
 - (void)updateReadOnlyBadge

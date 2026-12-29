@@ -138,3 +138,54 @@ BOOL MPStringIsNewline(NSString *str)
         return NO;
     return MPCharacterIsNewline([str characterAtIndex:0]);
 }
+
+NSArray<NSValue *> *MPMarkdownImageDestinations(NSString *text)
+{
+    static NSRegularExpression *regex;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        regex = [NSRegularExpression regularExpressionWithPattern:
+            // ![alt](destination "title")   destination may be in <>,
+            // and may have balanced parentheses in it: foto (2).png is a
+            // name macOS and Windows both produce.
+            @"!?\\[[^\\]]*\\]\\(\\s*(?:<([^>]*)>"
+            @"|((?:[^\\s()]|\\([^\\s()]*\\))+))"
+            @"(?:\\s+\"[^\"]*\")?\\s*\\)"
+            // [label]: destination "title"
+            @"|^[ \\t]{0,3}\\[[^\\]]+\\]:[ \\t]*(?:<([^>]*)>|(\\S+))"
+                                                          options:
+            NSRegularExpressionAnchorsMatchLines error:NULL];
+    });
+
+    NSArray<NSValue *> *code = MPMarkdownCodeRanges(text);
+    NSMutableArray<NSValue *> *found = [NSMutableArray array];
+    for (NSTextCheckingResult *match in
+         [regex matchesInString:text options:0
+                         range:NSMakeRange(0, text.length)])
+    {
+        BOOL insideCode = NO;
+        for (NSValue *value in code)
+        {
+            if (NSIntersectionRange(value.rangeValue, match.range).length)
+            {
+                insideCode = YES;
+                break;
+            }
+        }
+        if (insideCode)
+            continue;
+
+        // Whichever of the four ways it was written, the destination is
+        // the one group that matched.
+        for (NSUInteger group = 1; group <= 4; group++)
+        {
+            NSRange range = [match rangeAtIndex:group];
+            if (range.location != NSNotFound)
+            {
+                [found addObject:[NSValue valueWithRange:range]];
+                break;
+            }
+        }
+    }
+    return found;
+}

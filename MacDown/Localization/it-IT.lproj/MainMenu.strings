@@ -477,3 +477,12 @@
 
 /* Class = "NSMenuItem"; title = "Textpack…"; ObjectID = "tpk-Ex-Itm"; */
 "tpk-Ex-Itm.title" = "Textpack…";
+
+/* Class = "NSMenuItem"; title = "New Portable Markdown"; ObjectID = "pmd-nw-Itm"; */
+"pmd-nw-Itm.title" = "Nuovo Portable Markdown";
+
+/* Class = "NSMenuItem"; title = "Write as Portable Markdown…"; ObjectID = "pmd-wr-Itm"; */
+"pmd-wr-Itm.title" = "Scrivi come Portable Markdown…";
+
+/* Class = "NSMenuItem"; title = "Write as Markdown…"; ObjectID = "pmd-md-Itm"; */
+"pmd-md-Itm.title" = "Scrivi come Markdown…";

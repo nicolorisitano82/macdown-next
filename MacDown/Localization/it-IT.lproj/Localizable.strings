@@ -757,3 +757,10 @@
 "This is not a Portable Markdown document: it does not open with %PMD-." = "Questo non è un documento Portable Markdown: non comincia con %PMD-.";
 "This document is not written in UTF-8, which is the only encoding Portable Markdown allows." = "Questo documento non è scritto in UTF-8, l'unica codifica che Portable Markdown ammette.";
 "This Portable Markdown document has no body." = "Questo documento Portable Markdown non ha un corpo.";
+
+/* Scrivere un Portable Markdown */
+"Written as Portable Markdown: one file, pictures included" = "Scritto come Portable Markdown: un file solo, immagini comprese";
+"What Portable Markdown could not carry" = "Quello che Portable Markdown non si è potuto portare dietro";
+"The format wants every picture inside the file. These are addresses, and they stayed addresses:\n%@" = "Il formato vuole ogni immagine dentro il file. Queste sono indirizzi, e indirizzi sono restate:\n%@";
+"The format's metadata is one key and one value per line. These lines of front matter have no place in it:\n%@" = "I metadati del formato sono una chiave e un valore per riga. Queste righe di front matter non ci stanno:\n%@";
+"A recorded layout and a signature describe the text as it was. The text has changed, so these were left out: %@" = "Un'impaginazione registrata e una firma descrivono il testo com'era. Il testo è cambiato, quindi sono restate fuori: %@";

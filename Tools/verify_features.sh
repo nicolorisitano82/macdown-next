@@ -937,8 +937,17 @@ ok "l'applicazione dichiara il tipo" \
     grep -q "com.portablemarkdown.pmd" \
     <(/usr/libexec/PlistBuddy -c "Print :UTImportedTypeDeclarations" \
       "$APP/Contents/Info.plist" 2>/dev/null)
-ok "e lo apre in sola lettura, perché non lo sa riscrivere" \
-    contains MacDown/Code/Document/MPDocument.m "self.readOnly = YES;"
+ok "e lo dichiara come formato che sa anche scrivere" \
+    grep -q "Editor" \
+    <(/usr/libexec/PlistBuddy -c "Print :CFBundleDocumentTypes:5" \
+      "$APP/Contents/Info.plist" 2>/dev/null)
+ok "si sceglie quando si fa un documento nuovo" \
+    contains MacDown/Localization/Base.lproj/MainMenu.xib \
+    "newPortableDocument:"
+ok "e si cambia idea senza toccare il file di prima" \
+    sh -c 'grep -q "writeAsPortableMarkdown:" "$0" \
+           && grep -q "writeAsMarkdown:" "$0"' \
+    MacDown/Localization/Base.lproj/MainMenu.xib
 
 PIXEL="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAE"
 PIXEL="${PIXEL}hQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -953,7 +962,8 @@ PMD="$WORK/verbale.pmd"
 } > "$PMD"
 
 if command -v clang > /dev/null 2>&1 \
-        && clang -fobjc-arc -framework Cocoa -I MacDown/Code/Utility \
+        && clang -fobjc-arc -framework Cocoa \
+            -framework UniformTypeIdentifiers -I MacDown/Code/Utility \
             -o "$WORK/portable-probe" Tools/portable_probe.m \
             MacDown/Code/Utility/MPPortableMarkdown.m \
             MacDown/Code/Utility/MPMarkdownText.m > /dev/null 2>&1; then
@@ -976,6 +986,32 @@ if command -v clang > /dev/null 2>&1 \
     ok "e un file che non è PMD non viene aperto per sbaglio" \
         sh -c '! "$0" "$1" > /dev/null 2>&1' \
         "$WORK/portable-probe" "$WORK/non-pmd.md"
+
+    # L'altra direzione: un documento Markdown con la sua figura accanto
+    # diventa un file solo, e riletto torna quello di prima.
+    GIRO="$WORK/giro"
+    mkdir -p "$GIRO"
+    printf '%s' "$PIXEL" | base64 -d > "$GIRO/rete.png" 2>/dev/null
+    {
+        printf -- '---\ntitle: Verbale\nauthor:\n  - Ada\n  - Grace\n---\n\n'
+        printf '# Verbale\n\n![la rete](rete.png)\n'
+    } > "$GIRO/verbale.md"
+
+    "$WORK/portable-probe" --write "$GIRO/verbale.md" > "$GIRO/verbale.pmd" \
+        2>/dev/null
+    ok "un documento con la figura accanto diventa un file solo" \
+        sh -c 'grep -q "^%PMD:asset rete.png image/png base64$" "$0" \
+               && grep -q "asset:rete.png" "$0" \
+               && ! grep -q "](rete.png)" "$0"' "$GIRO/verbale.pmd"
+    ok "con i metadati dove il formato li vuole" \
+        sh -c 'grep -qxF "title: Verbale" "$0" \
+               && grep -qxF "author: Grace" "$0"' "$GIRO/verbale.pmd"
+
+    "$WORK/portable-probe" "$GIRO/verbale.pmd" > "$GIRO/tornato.md" 2>/dev/null
+    ok "e riletto è di nuovo il documento di partenza" \
+        sh -c 'grep -qxF "# Verbale" "$0" \
+               && grep -qxF "  - Grace" "$0" \
+               && grep -q "](data:image/png;base64," "$0"' "$GIRO/tornato.md"
 else
     skip "la lettura di un .pmd vero (clang non ha costruito l'arnese)"
 fi

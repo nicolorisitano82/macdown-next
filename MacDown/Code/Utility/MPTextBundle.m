@@ -6,6 +6,7 @@
 #import "MPTextBundle.h"
 
 #import "MPAttachments.h"
+#import "MPMarkdownText.h"
 
 #import "MPUtilities.h"
 #import "MPZipArchive.h"
@@ -101,63 +102,6 @@ static NSString *MPAssetName(NSString *original)
 
 #pragma mark - Reading the markdown
 
-/// Every destination in the markdown that may be a file of this
-/// document — a picture or an attachment — and where it is written.
-///
-/// Both ways a picture is written: `![alt](destination)` and the definition
-/// a reference points at, `[label]: destination`. What is inside code is
-/// left alone — a fence explaining how to write an image is not one.
-static NSArray<NSTextCheckingResult *> *MPImageDestinations(NSString *markdown)
-{
-    static NSRegularExpression *regex;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        regex = [NSRegularExpression regularExpressionWithPattern:
-            // ![alt](destination "title")   destination may be in <>,
-            // and may have balanced parentheses in it: foto (2).png is a
-            // name macOS and Windows both produce.
-            @"!?\\[[^\\]]*\\]\\(\\s*(?:<([^>]*)>"
-            @"|((?:[^\\s()]|\\([^\\s()]*\\))+))"
-            @"(?:\\s+\"[^\"]*\")?\\s*\\)"
-            // [label]: destination "title"
-            @"|^[ \\t]{0,3}\\[[^\\]]+\\]:[ \\t]*(?:<([^>]*)>|(\\S+))"
-                                                          options:
-            NSRegularExpressionAnchorsMatchLines error:NULL];
-    });
-    NSArray<NSValue *> *code = MPMarkdownCodeRanges(markdown);
-    NSMutableArray<NSTextCheckingResult *> *found = [NSMutableArray array];
-    for (NSTextCheckingResult *match in
-         [regex matchesInString:markdown options:0
-                         range:NSMakeRange(0, markdown.length)])
-    {
-        BOOL insideCode = NO;
-        for (NSValue *value in code)
-        {
-            if (NSIntersectionRange(value.rangeValue, match.range).length)
-            {
-                insideCode = YES;
-                break;
-            }
-        }
-        if (!insideCode)
-            [found addObject:match];
-    }
-    return found;
-}
-
-
-/// The destination of that match, and its range, whichever way it was
-/// written.
-static NSRange MPDestinationRange(NSTextCheckingResult *match)
-{
-    for (NSUInteger group = 1; group <= 4; group++)
-    {
-        NSRange range = [match rangeAtIndex:group];
-        if (range.location != NSNotFound)
-            return range;
-    }
-    return NSMakeRange(NSNotFound, 0);
-}
 
 
 /// Whether that destination is an address rather than a file.
@@ -208,12 +152,10 @@ static NSURL *MPFileForDestination(NSString *destination, NSURL *documentURL)
 NSArray<NSString *> *MPTextBundleRemoteImages(NSString *markdown)
 {
     NSMutableArray<NSString *> *addresses = [NSMutableArray array];
-    for (NSTextCheckingResult *match in MPImageDestinations(markdown))
+    for (NSValue *value in MPMarkdownImageDestinations(markdown))
     {
-        NSRange range = MPDestinationRange(match);
-        if (range.location == NSNotFound)
-            continue;
-        NSString *destination = [markdown substringWithRange:range];
+        NSString *destination =
+            [markdown substringWithRange:value.rangeValue];
         if (MPIsRemote(destination)
                 && ![addresses containsObject:destination])
             [addresses addObject:destination];
@@ -232,7 +174,7 @@ NSString *MPTextBundleMarkdown(
     if (!markdown.length)
         return markdown ?: @"";
 
-    NSArray<NSTextCheckingResult *> *matches = MPImageDestinations(markdown);
+    NSArray<NSValue *> *matches = MPMarkdownImageDestinations(markdown);
     if (!matches.count)
         return markdown;
 
@@ -244,11 +186,9 @@ NSString *MPTextBundleMarkdown(
     NSMutableString *out = [markdown mutableCopy];
 
     // Back to front, so each replacement leaves the earlier ranges valid.
-    for (NSTextCheckingResult *match in matches.reverseObjectEnumerator)
+    for (NSValue *value in matches.reverseObjectEnumerator)
     {
-        NSRange range = MPDestinationRange(match);
-        if (range.location == NSNotFound)
-            continue;
+        NSRange range = value.rangeValue;
         NSString *destination = [markdown substringWithRange:range];
         NSURL *file = MPFileForDestination(destination, documentURL);
         if (!file)
