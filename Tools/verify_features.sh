@@ -941,6 +941,14 @@ ok "e lo dichiara come formato che sa anche scrivere" \
     grep -q "Editor" \
     <(/usr/libexec/PlistBuddy -c "Print :CFBundleDocumentTypes:5" \
       "$APP/Contents/Info.plist" 2>/dev/null)
+ok "l'anteprima porta con sé l'implementazione di riferimento" \
+    sh -c 'test -f "$0/Contents/Resources/Portable/pmd.wasm" \
+           && test -f "$0/Contents/Resources/Portable/pmd.js" \
+           && test -f "$0/Contents/Resources/Portable/portable.html"' "$APP"
+ok "e i caratteri che un .pmd si porta dentro, con la loro licenza" \
+    sh -c 'test -f "$0/Contents/Resources/Portable/fonts/serif-regular.ttf" \
+           && test -f "$0/Contents/Resources/Portable/fonts/mono-regular.ttf" \
+           && test -f "$0/Contents/Resources/Portable/fonts/OFL.txt"' "$APP"
 ok "si sceglie quando si fa un documento nuovo" \
     contains MacDown/Localization/Base.lproj/MainMenu.xib \
     "newPortableDocument:"
@@ -1020,6 +1028,53 @@ if command -v clang > /dev/null 2>&1 \
         sh -c 'grep -qxF "# Verbale" "$0" \
                && grep -qxF "  - Grace" "$0" \
                && grep -q "](data:image/png;base64," "$0"' "$GIRO/tornato.md"
+
+    # Un file senza un carattere dentro non si impagina: chi lo apre non
+    # vede niente. Quello che scriviamo qui si porta dietro le facce con
+    # cui è composto, le stesse che il compilatore del formato incorpora.
+    FACCE="$PWD/MacDown/Resources/Portable/fonts"
+    MACDOWN_PORTABLE_FONTS="$FACCE" "$WORK/portable-probe" --write \
+        "$GIRO/verbale.md" > "$GIRO/con-font.pmd" 2>/dev/null
+    ok "un documento scritto qui si porta dentro i suoi caratteri" \
+        sh -c 'grep -q "^%PMD:style$" "$0" \
+               && grep -q "@font-face { font-family: \"Noto Serif\"" "$0" \
+               && grep -q "^%PMD:asset serif-regular font/ttf base64$" "$0" \
+               && grep -q "SIL Open Font License" "$0"' "$GIRO/con-font.pmd"
+
+    # E si impagina davvero: lo chiediamo all'implementazione di
+    # riferimento, la stessa che disegna l'anteprima.
+    if command -v node > /dev/null 2>&1; then
+        cat > "$WORK/impagina.mjs" <<'NODE'
+import { readFileSync } from "node:fs";
+const [, , wasm, file] = process.argv;
+const module = await WebAssembly.compile(readFileSync(wasm));
+const { exports: e } = await WebAssembly.instantiate(module, {});
+const bytes = readFileSync(file);
+// pmd_input prima, e la memoria dopo: la chiamata può farla crescere, e
+// allora il buffer di prima non vale più.
+const at = e.pmd_input(bytes.length);
+new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes);
+const ok = e.pmd_open();
+const out = new TextDecoder().decode(
+  new Uint8Array(e.memory.buffer, e.pmd_result(), e.pmd_result_len()));
+if (!ok) { console.error(out); process.exit(1); }
+const info = JSON.parse(out);
+if (!info.valid || !(info.pages > 0)) {
+  console.error(JSON.stringify(info.problems));
+  process.exit(1);
+}
+// E la pagina è un disegno, non un errore.
+if (!e.pmd_page(0)) process.exit(1);
+console.log(`${info.pages} pagine`);
+NODE
+        ok "e l'implementazione di riferimento lo impagina" \
+            sh -c 'node "$0" "$1" "$2" > /dev/null' \
+            "$WORK/impagina.mjs" \
+            "$PWD/MacDown/Resources/Portable/pmd.wasm" \
+            "$GIRO/con-font.pmd"
+    else
+        skip "l'impaginazione di quello che scriviamo (manca node)"
+    fi
 else
     skip "la lettura di un .pmd vero (clang non ha costruito l'arnese)"
 fi

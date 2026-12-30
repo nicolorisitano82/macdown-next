@@ -103,6 +103,12 @@ giorni diversi: i due formati servono a lavori diversi, non a persone
 diverse. In barra del titolo un documento PMD porta la sua targhetta, perché
 un documento nuovo mai salvato non ha un nome che lo dica.
 
+**Incollare un PMD intero** nell'editor non lascia il sorgente lì: il
+documento viene letto come se fosse stato aperto — metadati in front
+matter, figure al loro posto, stile tenuto da parte — e il documento
+adotta il formato se era vuoto. Un ⌘Z riporta il sorgente com'era
+incollato, un secondo ⌘Z toglie l'incolla: la lettura è un passo a sé.
+
 Si cambia idea con **Archivio ▸ Scrivi come Portable Markdown…** (o ▸ Scrivi
 come Markdown…): è un salvataggio con nome nell'altro formato, e il file di
 prima resta dov'è. Complementari, appunto: Markdown è un file fra file, con
@@ -126,6 +132,58 @@ Un SVG entra come **testo** e non come base64 — si legge e si confronta —
 tranne quando dentro ha una riga che comincia per `%PMD:`, che chiuderebbe
 la sezione dove sta: allora entra in base64.
 
+## L'anteprima è quella del formato, non la nostra
+
+Un PMD non è Markdown con qualche sezione intorno: ha le direttive
+(`::: contents`, `:: page-break`), gli attributi `{#id .title}`, i
+riferimenti di pagina `:page{of=why}`, uno stile che decide i margini e
+l'impaginazione — e soprattutto ha **le pagine**. Reso come Markdown
+normale, quel documento mostra le direttive come testo e un'impaginazione
+che non è la sua: non è un'approssimazione, è un altro documento.
+
+Quindi l'anteprima di un documento in modalità PMD **non la disegna questa
+applicazione**. Il formato ha un'implementazione di riferimento —
+[pmd-rs](https://github.com/portable-markdown/pmd-rs), MIT — ed è quella,
+compilata come modulo WebAssembly, che sta dentro il bundle
+(`Resources/Portable/pmd.wasm`, 2 MB). L'applicazione le passa i byte del
+documento e lei risponde con **un SVG per pagina**; l'anteprima li mette in
+colonna, uno sotto l'altro, con l'ombra del foglio.
+
+Il risultato non *assomiglia* a quello di
+[portablemarkdown.com](https://portablemarkdown.com): è lo stesso, perché è
+lo stesso programma a disegnarlo. Dove va a capo una riga, dove finisce una
+pagina e che numero porta un rimando sono decisi dall'implementazione che
+definisce il formato.
+
+* Il modulo si compila una volta per pagina caricata; una modifica al testo
+  è un **ridisegno dentro la pagina già aperta**, non un ricaricamento, così
+  chi scrive non perde il punto in cui stava leggendo.
+* Quello che l'implementazione contesta — un carattere che manca, un
+  `asset:` che non c'è — compare in cima all'anteprima, con la riga.
+* Il modulo versionato nel repository si rifà con `Tools/build_pmd_wasm.sh`,
+  che prende la revisione fissata dentro lo script e la compila. Chi
+  compila MacDown non ha bisogno di Rust: il `.wasm` è già lì.
+
+## I caratteri che il file si porta dentro
+
+Un `.pmd` senza un font dentro **non si impagina affatto**: l'implementazione
+risponde `no-font` e non disegna niente, qui come in qualunque altro lettore
+del formato. Non è un dettaglio estetico, è la differenza fra un documento e
+una pagina bianca.
+
+Quindi un documento che non porta uno stile suo viene scritto con lo stile
+che il compilatore del formato scrive, e con **le facce che quello stile
+nomina**: Noto Serif (tondo, corsivo, nero, nero corsivo) e Noto Sans Mono
+per il codice, ridotti al testo latino — 128 KB in tutto, gli stessi file
+che usa `pmd compile`. La licenza (SIL Open Font License) viaggia nel
+commento in testa allo stile, come vuole.
+
+Un documento che **uno stile ce l'ha già** non viene toccato: è di chi l'ha
+scritto. E le facce che quello stile nomina tornano nel file anche quando
+nel corpo non compaiono — un carattere è un asset come una figura, e un
+giro di apertura e salvataggio che lo lasciasse indietro restituirebbe un
+documento che non si vede più.
+
 ## Quello che un file si porta dietro
 
 Aprire e salvare non deve costare niente a chi il file l'ha scritto. Quindi
@@ -147,9 +205,13 @@ portare dentro e alle righe di front matter che nei metadati non ci stanno.
 * **L'anteprima del Finder** non disegna un `.pmd`: l'estensione legge
   `net.daringfireball.markdown` e basta. Il lettore è un file solo e
   compila senza nient'altro, quindi è un pomeriggio.
-* **Le direttive** del formato — `::: name`, `:field`, `:check`, gli
-  attributi `{#id .class}` — restano testo: è CommonMark con delle aggiunte
-  che hoedown non conosce, e inventarsi una resa sarebbe peggio che
-  mostrarle come sono scritte.
+* **L'editor** mostra il corpo come Markdown, quindi lì le direttive e gli
+  attributi restano scritti come sono: è il testo del documento. A renderli
+  è l'anteprima, che li disegna come li disegna il formato.
+* **Esportare il PDF dall'implementazione di riferimento**: il modulo sa
+  già darlo (`pmd_pdf`), e sarebbe il PDF del formato invece della stampa
+  di una pagina web. Non è collegato.
+* **Selezionare il testo nell'anteprima**: le pagine sono disegni, e il
+  livello di testo invisibile che li rende selezionabili non c'è ancora.
 * **Firmare**: la sezione `signature` la bozza se la tiene da parte, e
   finché non dice cosa firma una firma non c'è niente da implementare.

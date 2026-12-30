@@ -759,6 +759,115 @@ static NSArray<NSString *> *MPMetadataFromFrontMatterLine(NSString *line,
 }
 
 
+/** The faces a document carries when it brings none of its own.
+ *
+ * A file with no font inside it does not lay out at all: the reference
+ * implementation answers `no-font` and draws no page, so a reader of the
+ * format is shown nothing. These are the five the format's own compiler
+ * embeds — Noto Serif and Noto Sans Mono, cut down to Latin text — carried
+ * in the bundle and written into every document that has no style of its
+ * own. Each entry is the asset's name, its family, its weight and its
+ * slant.
+ */
+static NSArray<NSArray<NSString *> *> *MPBuiltInFaces(void)
+{
+    return @[
+        @[@"serif-regular",     @"Noto Serif",     @"400", @"normal"],
+        @[@"serif-italic",      @"Noto Serif",     @"400", @"italic"],
+        @[@"serif-bold",        @"Noto Serif",     @"700", @"normal"],
+        @[@"serif-bold-italic", @"Noto Serif",     @"700", @"italic"],
+        @[@"mono-regular",      @"Noto Sans Mono", @"400", @"normal"],
+    ];
+}
+
+/// The file of a built-in face, or nil where the bundle has none — the
+/// command line tools that use this reader have no resources of their own.
+static NSData *MPBuiltInFaceData(NSString *name)
+{
+    NSURL *file = [[NSBundle mainBundle] URLForResource:name
+                                          withExtension:@"ttf"
+                                           subdirectory:@"Portable/fonts"];
+    if (!file)
+    {
+        // The probes and the control suite run outside the application and
+        // have no resources of their own: they say where the faces are.
+        NSString *folder = NSProcessInfo.processInfo
+            .environment[@"MACDOWN_PORTABLE_FONTS"];
+        if (folder.length)
+        {
+            file = [[NSURL fileURLWithPath:folder]
+                URLByAppendingPathComponent:
+                    [name stringByAppendingPathExtension:@"ttf"]];
+        }
+    }
+    return file ? [NSData dataWithContentsOfURL:file] : nil;
+}
+
+/** The style a document is given when it has none, and the faces it names.
+ *
+ * Word for word the one the format's compiler writes, so that a document
+ * written here and the same text compiled by the reference implementation
+ * are laid out the same way: the page number at the foot, the text at
+ * 10.5 points, and the few rules that make a heading and a quotation look
+ * like one. The asset sections for the faces are added to `assets`.
+ */
+static NSString *MPBuiltInStyle(NSMutableArray<NSString *> *assets,
+                                NSMutableSet<NSString *> *taken)
+{
+    NSMutableString *faces = [NSMutableString string];
+    NSMutableArray<NSString *> *written = [NSMutableArray array];
+    for (NSArray<NSString *> *face in MPBuiltInFaces())
+    {
+        NSData *data = MPBuiltInFaceData(face[0]);
+        if (!data.length)
+            continue;
+        NSString *identifier = face[0];
+        if ([taken containsObject:identifier])
+            identifier = MPAssetIdentifier(identifier, taken);
+        [taken addObject:identifier];
+        [faces appendFormat:@"\n@font-face { font-family: \"%@\"; "
+                            @"src: url(asset:%@); font-weight: %@; "
+                            @"font-style: %@; }",
+                            face[1], identifier, face[2], face[3]];
+        [written addObject:[NSString stringWithFormat:
+            @"%@asset %@ font/ttf base64\n%@\n", kMPMarker, identifier,
+            MPWrapped([data base64EncodedStringWithOptions:0])]];
+    }
+    if (!written.count)
+        return nil;         // no faces, so no style that names any
+
+    [assets addObjectsFromArray:written];
+    return [NSString stringWithFormat:
+        @"%@style\n"
+        @"/* Fonts: Noto Serif and Noto Sans Mono, subsets for Latin text.\n"
+        @"   Copyright 2022 The Noto Project Authors "
+        @"(https://github.com/notofonts/latin-greek-cyrillic).\n"
+        @"   Licensed under the SIL Open Font License, Version 1.1: "
+        @"https://openfontlicense.org */%@\n"
+        @"\n"
+        @"@page { @bottom-center { content: counter(page) \" / \" "
+        @"counter(pages); font-size: 9pt; color: #666; } }\n"
+        @"\n"
+        @"body { font-family: \"Noto Serif\"; font-size: 10.5pt; "
+        @"line-height: 1.45; }\n"
+        @"h2 { border-bottom: 0.5pt solid #999; padding-bottom: 2pt; }\n"
+        @"blockquote { color: #444; border-inline-start: 2pt solid #bbb; "
+        @"padding-inline-start: 10pt; margin-inline-start: 0; }\n"
+        @"note { border-inline-start: 2pt solid #2e6e5a; padding: 6pt 10pt; "
+        @"background-color: #eef5f2; }\n"
+        @"note.warning, note.caution { border-inline-start: 2pt solid "
+        @"#a4372d; background-color: #f8eeec; }\n"
+        @"footnote { font-size: 0.9em; }\n"
+        @"a { color: #1a4f8b; }\n"
+        @"th { border-bottom: 0.75pt solid #333; }\n"
+        @"td { border-bottom: 0.5pt solid #ccc; }\n"
+        @"pre, code { font-family: \"Noto Sans Mono\"; font-size: 0.9em; "
+        @"font-weight: 400; font-style: normal; }\n"
+        @"pre { background-color: #f3f3f0; padding: 6pt 8pt; "
+        @"line-height: 1.3; }\n", kMPMarker, faces];
+}
+
+
 MPPortableWriting *MPWritePortableMarkdown(NSString *markdown,
                                             NSURL *documentURL,
                                             MPPortableKeepsakes *kept)
@@ -976,6 +1085,50 @@ MPPortableWriting *MPWritePortableMarkdown(NSString *markdown,
             [file appendString:section.text];
         }
     };
+    // What the kept sections point at. A style names the faces the text is
+    // set in, and those are assets like any other: written out again here,
+    // or the document comes back with its fonts gone and no page at all.
+    for (MPPortableAsset *asset in kept.assets)
+    {
+        if ([taken containsObject:asset.identifier] || !asset.data.length)
+            continue;
+        BOOL named = NO;
+        NSString *reference = [@"asset:" stringByAppendingString:
+                               asset.identifier];
+        for (MPPortableSection *section in kept.sections)
+        {
+            if ([section.text rangeOfString:reference].location != NSNotFound)
+            {
+                named = YES;
+                break;
+            }
+        }
+        if (!named)
+            continue;
+        [taken addObject:asset.identifier];
+        NSString *text = MPAssetAsText(asset.data, asset.mediaType);
+        [sections addObject:text
+            ? [NSString stringWithFormat:@"%@asset %@ %@ utf8\n%@",
+               kMPMarker, asset.identifier, asset.mediaType, text]
+            : [NSString stringWithFormat:@"%@asset %@ %@ base64\n%@\n",
+               kMPMarker, asset.identifier, asset.mediaType,
+               MPWrapped([asset.data base64EncodedStringWithOptions:0])]];
+    }
+
+    // A document that brings no style of its own is given the one the
+    // format's compiler writes, with the faces it names inside it. Without
+    // a face a file has no layout, and a reader of it sees an empty page.
+    BOOL hasStyle = NO;
+    for (MPPortableSection *section in kept.sections)
+        if ([section.name isEqualToString:@"style"])
+            hasStyle = YES;
+    if (!hasStyle)
+    {
+        NSString *style = MPBuiltInStyle(sections, taken);
+        if (style)
+            [file appendString:style];
+    }
+
     appendKept(@[@"style"]);
     for (NSString *section in sections)
         [file appendString:section];

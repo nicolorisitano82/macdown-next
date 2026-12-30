@@ -6,6 +6,7 @@
 //
 
 #import <XCTest/XCTest.h>
+#import <WebKit/WebKit.h>
 
 #import "MPDocument.h"
 #import "MPPortableMarkdown.h"
@@ -19,6 +20,9 @@
 - (IBAction)writeAsMarkdown:(id)sender;
 - (void)fileChangedOutside;
 - (NSString *)textAsShownFor:(NSString *)contents;
+@property (unsafe_unretained) IBOutlet NSTextView *editor;
+@property (strong, nonatomic) WKWebView *preview;
+- (void)showPortablePages;
 @end
 
 
@@ -398,9 +402,47 @@ static NSString * const kMPPixel =
 
 - (void)testADocumentWithNothingSpecialInIt
 {
-    XCTAssertEqualObjects([self write:@"# Titolo\n\nDel testo.\n"],
+    NSString *out = [self write:@"# Titolo\n\nDel testo.\n"];
+    XCTAssertTrue([out hasPrefix:
         @"%PMD-0.1\n%PMD:meta\n%PMD:body\n# Titolo\n\nDel testo.\n"
-        @"%PMD:end\n");
+        @"%PMD:style\n"], @"%@", [out substringToIndex:MIN(out.length, 200u)]);
+    XCTAssertTrue([out hasSuffix:@"%PMD:end\n"]);
+}
+
+- (void)testADocumentWithNoStyleOfItsOwnCarriesTheOneTheFormatWrites
+{
+    // Without a face inside it a file does not lay out at all, so the
+    // faces the format's own compiler embeds go in with the style that
+    // names them.
+    NSString *out = [self write:@"# Titolo\n"];
+    XCTAssertTrue([out containsString:@"%PMD:style\n"], @"%@", out);
+    XCTAssertTrue([out containsString:
+        @"@font-face { font-family: \"Noto Serif\"; "
+        @"src: url(asset:serif-regular); font-weight: 400; "
+        @"font-style: normal; }"], @"%@", out);
+    XCTAssertTrue([out containsString:
+        @"body { font-family: \"Noto Serif\"; font-size: 10.5pt; "
+        @"line-height: 1.45; }"], @"%@", out);
+    XCTAssertTrue([out containsString:
+        @"%PMD:asset serif-regular font/ttf base64\n"], @"%@", out);
+    XCTAssertTrue([out containsString:
+        @"%PMD:asset mono-regular font/ttf base64\n"], @"%@", out);
+    // The licence of the faces travels with them.
+    XCTAssertTrue([out containsString:@"SIL Open Font License"], @"%@", out);
+}
+
+- (void)testADocumentThatBringsItsOwnStyleIsLeftAlone
+{
+    MPPortableDocument *read = [self read:
+        @"%PMD-0.1\n%PMD:body\nciao\n%PMD:style\npage { size: a4 }\n"
+        @"%PMD:end\n"];
+    MPPortableWriting *writing = MPWritePortableMarkdown(
+        @"ciao\n", self.document, read.keepsakes);
+    NSString *out = [[NSString alloc] initWithData:writing.data
+                                          encoding:NSUTF8StringEncoding];
+    XCTAssertTrue([out containsString:@"%PMD:style\npage { size: a4 }\n"],
+                  @"%@", out);
+    XCTAssertFalse([out containsString:@"@font-face"], @"%@", out);
 }
 
 - (void)testItAlwaysEndsWhereTheFormatSaysItDoes
@@ -425,10 +467,10 @@ static NSString * const kMPPixel =
     NSString *out = [self write:
         @"---\ntitle: Verbale\nauthor:\n  - Ada\n  - Grace\n"
         @"date: 2026-12-29\n---\n\n# Verbale\n"];
-    XCTAssertEqualObjects(out,
+    XCTAssertTrue([out hasPrefix:
         @"%PMD-0.1\n%PMD:meta\ntitle: Verbale\nauthor: Ada\n"
-        @"author: Grace\ndate: 2026-12-29\n%PMD:body\n# Verbale\n"
-        @"%PMD:end\n");
+        @"author: Grace\ndate: 2026-12-29\n%PMD:body\n# Verbale\n"], @"%@",
+        [out substringToIndex:MIN(out.length, 200u)]);
 }
 
 - (void)testAKeyIsWrittenTheWayTheFormatWantsIt
@@ -495,9 +537,11 @@ static NSString * const kMPPixel =
                                                          options:0];
     [self writeFile:@"rete.png" ofData:bytes];
     NSString *out = [self write:@"![a](rete.png)\n\n![b](./rete.png)\n"];
-    NSUInteger sections = [out componentsSeparatedByString:
-        @"%PMD:asset "].count - 1;
-    XCTAssertEqual(sections, 1u, @"%@", out);
+    // The faces the document carries are assets too; of the picture there
+    // is one.
+    NSUInteger pictures = [out componentsSeparatedByString:
+        @"image/png"].count - 1;
+    XCTAssertEqual(pictures, 1u, @"%@", out);
     XCTAssertEqual([out componentsSeparatedByString:
         @"asset:rete.png"].count - 1, 2u);
 }
@@ -517,7 +561,9 @@ static NSString * const kMPPixel =
 {
     NSString *out = [self write:@"![manca](manca.png)\n"];
     XCTAssertTrue([out containsString:@"![manca](manca.png)\n"], @"%@", out);
-    XCTAssertFalse([out containsString:@"%PMD:asset"], @"%@", out);
+    // Nothing was embedded for it: what is in there is the faces.
+    XCTAssertFalse([out containsString:@"image/"], @"%@", out);
+    XCTAssertFalse([out containsString:@"asset:manca"], @"%@", out);
 }
 
 - (void)testAnSVGIsWrittenAsTextAndNotAsBase64
@@ -891,6 +937,240 @@ static NSString * const kMPPixel =
     XCTAssertFalse([self offers:@selector(writeAsPortableMarkdown:)
                              on:portable]);
     XCTAssertTrue([self offers:@selector(writeAsMarkdown:) on:portable]);
+}
+
+/// An untitled document of that type, with its editor loaded and ready.
+- (MPDocument *)untitledOfType:(NSString *)type
+{
+    NSError *error = nil;
+    NSDocumentController *controller =
+        [NSDocumentController sharedDocumentController];
+    MPDocument *document =
+        (MPDocument *)[controller makeUntitledDocumentOfType:type
+                                                       error:&error];
+    XCTAssertNotNil(document, @"%@", error);
+    [controller addDocument:document];
+    [document makeWindowControllers];
+    [document showWindows];
+    self.document = document;
+
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:5.0];
+    while (!document.editor && [until timeIntervalSinceNow] > 0.0)
+    {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    XCTAssertNotNil(document.editor);
+    return document;
+}
+
+/// Waits for the reading that follows a paste, which happens a turn of the
+/// run loop later so that the paste is an undo of its own.
+- (void)waitForTheReading:(MPDocument *)document
+{
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:5.0];
+    while ([document.editor.string containsString:@"%PMD:"]
+           && [until timeIntervalSinceNow] > 0.0)
+    {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+}
+
+/// A whole Portable Markdown document, as somebody would copy one.
+- (NSString *)pastedSource
+{
+    return [NSString stringWithFormat:
+        @"%%PMD-0.1\n%%PMD:meta\ntitle: Incollato\n%%PMD:body\n"
+        @"# Incollato\n\n![p](asset:pixel)\n%%PMD:style\n"
+        @"page { size: a4 }\n%%PMD:asset pixel image/png base64\n%@\n"
+        @"%%PMD:end\n", kMPPixel];
+}
+
+- (void)testPastingAWholeDocumentReadsItTheWayOpeningOneWould
+{
+    MPDocument *document = [self untitledOfType:@"net.daringfireball.markdown"];
+    [document.editor insertText:[self pastedSource]
+               replacementRange:NSMakeRange(0, 0)];
+    [self waitForTheReading:document];
+
+    NSString *shown = document.editor.string;
+    XCTAssertTrue([shown hasPrefix:@"---\ntitle: Incollato\n"], @"%@", shown);
+    XCTAssertTrue([shown containsString:@"# Incollato"]);
+    XCTAssertTrue([shown containsString:@"](data:image/png;base64,"]);
+    XCTAssertFalse([shown containsString:@"%PMD:"], @"%@", shown);
+}
+
+- (void)testADocumentPastedIntoAnEmptyOneIsWrittenInItsOwnFormat
+{
+    MPDocument *document = [self untitledOfType:@"net.daringfireball.markdown"];
+    XCTAssertFalse(document.writesPortableMarkdown);
+    [document.editor insertText:[self pastedSource]
+               replacementRange:NSMakeRange(0, 0)];
+    [self waitForTheReading:document];
+
+    XCTAssertTrue(document.writesPortableMarkdown);
+    NSString *written = [[NSString alloc]
+        initWithData:[document dataOfType:document.fileType error:NULL]
+            encoding:NSUTF8StringEncoding];
+    XCTAssertTrue([written hasPrefix:@"%PMD-0.1\n"], @"%@", written);
+    XCTAssertTrue([written containsString:@"title: Incollato\n"]);
+    // What the editor has no place for came in with the paste and stayed.
+    XCTAssertTrue([written containsString:@"%PMD:style\npage { size: a4 }\n"],
+                  @"%@", written);
+    XCTAssertTrue([written containsString:@"![p](asset:pixel)"], @"%@", written);
+    XCTAssertFalse([written containsString:@"data:image"], @"%@", written);
+}
+
+- (void)testPastingOneIntoADocumentWithTextInItLeavesTheFormatAlone
+{
+    MPDocument *document = [self untitledOfType:@"net.daringfireball.markdown"];
+    document.editor.string = @"Quello che stavo scrivendo.\n";
+    [document.editor insertText:[self pastedSource]
+               replacementRange:NSMakeRange(document.editor.string.length, 0)];
+    [self waitForTheReading:document];
+
+    NSString *shown = document.editor.string;
+    XCTAssertTrue([shown hasPrefix:@"Quello che stavo scrivendo.\n"], @"%@",
+                  shown);
+    XCTAssertTrue([shown containsString:@"# Incollato"], @"%@", shown);
+    XCTAssertFalse([shown containsString:@"%PMD:"], @"%@", shown);
+    // A document pasted into a document is text, and this one is Markdown.
+    XCTAssertFalse(document.writesPortableMarkdown);
+}
+
+- (void)testHalfADocumentOnThePasteboardIsLeftAsItIs
+{
+    MPDocument *document = [self untitledOfType:@"net.daringfireball.markdown"];
+    // No body section: this is a piece of one, quoted in an explanation.
+    NSString *piece = @"%PMD-0.1\n%PMD:meta\ntitle: Solo un pezzo\n";
+    [document.editor insertText:piece replacementRange:NSMakeRange(0, 0)];
+    [[NSRunLoop currentRunLoop] runUntilDate:
+        [NSDate dateWithTimeIntervalSinceNow:0.3]];
+    XCTAssertEqualObjects(document.editor.string, piece);
+    XCTAssertFalse(document.writesPortableMarkdown);
+}
+
+- (void)testUndoingTheReadingGivesTheSourceBack
+{
+    MPDocument *document = [self untitledOfType:@"net.daringfireball.markdown"];
+    [document.editor insertText:[self pastedSource]
+               replacementRange:NSMakeRange(0, 0)];
+    [self waitForTheReading:document];
+    XCTAssertFalse([document.editor.string containsString:@"%PMD:"]);
+
+    [document.editor.undoManager undo];
+    [[NSRunLoop currentRunLoop] runUntilDate:
+        [NSDate dateWithTimeIntervalSinceNow:0.3]];
+    // Back to what was on the pasteboard, and it stays back: reading it
+    // again here would make the undo a command that does nothing.
+    XCTAssertEqualObjects(document.editor.string, [self pastedSource]);
+}
+
+- (void)testTextThatAlreadyIsOneIsWrittenAndNotWrappedAgain
+{
+    MPDocument *document =
+        [self untitledOfType:@"com.portablemarkdown.pmd"];
+    // Set, not pasted: typed out by hand, or put back by an undo.
+    document.editor.string = [self pastedSource];
+    NSString *written = [[NSString alloc]
+        initWithData:[document dataOfType:document.fileType error:NULL]
+            encoding:NSUTF8StringEncoding];
+    XCTAssertEqualObjects(written, [self pastedSource]);
+    XCTAssertFalse([written containsString:@"\\%PMD:"], @"%@", written);
+}
+
+/// Asks the preview a question, and waits for its answer.
+- (id)askThePreview:(NSString *)script of:(MPDocument *)document
+{
+    __block id answer = nil;
+    __block BOOL done = NO;
+    [document.preview evaluateJavaScript:script
+                       completionHandler:^(id result, NSError *error) {
+        answer = result;
+        done = YES;
+    }];
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:5.0];
+    while (!done && [until timeIntervalSinceNow] > 0.0)
+    {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    return answer;
+}
+
+- (void)testItIsShownAsThePagesTheFormatGivesIt
+{
+    // A document written the way this application writes one: the style
+    // and the faces are in it, so it has pages to be shown as.
+    MPPortableWriting *writing = MPWritePortableMarkdown(
+        @"# Titolo\n\nDel testo, abbastanza perché una pagina ci sia.\n",
+        nil, nil);
+    NSString *text = [[NSString alloc] initWithData:writing.data
+                                           encoding:NSUTF8StringEncoding];
+    MPDocument *document = [self open:text named:@"pagine.pmd"];
+    XCTAssertTrue(document.writesPortableMarkdown);
+    XCTAssertNotNil(document.preview);
+
+    // The pages are drawn by the reference implementation, which the page
+    // loads as a WebAssembly module: it takes a turn or two of the run
+    // loop to compile it and answer.
+    NSNumber *pages = nil;
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:30.0];
+    while ([until timeIntervalSinceNow] > 0.0)
+    {
+        pages = [self askThePreview:
+            @"document.querySelectorAll('.pmd-page').length" of:document];
+        if (pages.integerValue > 0)
+            break;
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    }
+    NSString *problems = [self askThePreview:
+        @"document.getElementById('pmd-problems').textContent" of:document];
+    XCTAssertEqualObjects(problems, @"", @"%@", problems);
+    XCTAssertEqual(pages.integerValue, 1, @"pagine: %@", pages);
+
+    // And it is a picture of a page, not this application's markup.
+    NSString *source = [self askThePreview:
+        @"document.querySelector('.pmd-page').src.slice(0, 30)" of:document];
+    XCTAssertTrue([source hasPrefix:@"data:image/svg+xml"], @"%@", source);
+}
+
+- (void)testTypingInItRedrawsThePagesRatherThanTheWholeViewer
+{
+    MPPortableWriting *writing = MPWritePortableMarkdown(@"# Titolo\n",
+                                                         nil, nil);
+    NSString *text = [[NSString alloc] initWithData:writing.data
+                                           encoding:NSUTF8StringEncoding];
+    MPDocument *document = [self open:text named:@"ridisegna.pmd"];
+
+    NSString *(^drawing)(void) = ^NSString *{
+        return [self askThePreview:
+            @"(document.querySelector('.pmd-page') || {}).src || ''"
+                                of:document];
+    };
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:30.0];
+    while (!drawing().length && [until timeIntervalSinceNow] > 0.0)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    NSString *before = drawing();
+    XCTAssertTrue(before.length > 0);
+
+    // What is in the editor is the document: change it and the page is
+    // drawn again, in the viewer that is already up.
+    document.editor.string = [document.editor.string
+        stringByAppendingString:@"\n\nUna riga in più.\n"];
+    [document showPortablePages];
+
+    until = [NSDate dateWithTimeIntervalSinceNow:30.0];
+    while ([drawing() isEqualToString:before]
+           && [until timeIntervalSinceNow] > 0.0)
+    {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    }
+    XCTAssertNotEqualObjects(drawing(), before);
 }
 
 - (void)testANewPortableDocumentIsOneFromTheStart

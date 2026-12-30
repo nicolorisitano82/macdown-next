@@ -210,6 +210,71 @@ NSString * const kMPMarkdownType = @"net.daringfireball.markdown";
 NSString * const kMPPortableMarkdownType = @"com.portablemarkdown.pmd";
 
 
+/** The Portable Markdown document this text is, if that is what it is.
+ *
+ * A `.pmd` opened as a file is read; the same bytes arriving on the
+ * pasteboard used to land in the editor as their own source. The test is
+ * the file reader's own, so text that only looks like the format — half a
+ * document, a section quoted in an explanation — is left as it stands.
+ */
+static MPPortableDocument *MPPortableInText(NSString *text)
+{
+    if (text.length < 16)
+        return nil;
+    NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (!bytes || !MPIsPortableMarkdown(bytes))
+        return nil;
+    return MPReadPortableMarkdown(bytes, NULL);
+}
+
+
+/** The page that shows a Portable Markdown document as its pages.
+ *
+ * The pages are drawn by the implementation the format calls its reference,
+ * built as a WebAssembly module and carried in the bundle: what this shows
+ * is what every other viewer of the format shows, down to where the lines
+ * break, because it is the same program drawing it.
+ *
+ * `file` is the document, written out as the format; the page fetches it
+ * and asks the module for one picture per page.
+ */
+static NSString *MPPortablePreviewPage(NSURL *file, NSString *title)
+{
+    NSBundle *bundle = [NSBundle mainBundle];
+    NSURL *template = [bundle URLForResource:@"portable" withExtension:@"html"
+                                subdirectory:@"Portable"];
+    NSURL *script = [bundle URLForResource:@"pmd" withExtension:@"js"
+                              subdirectory:@"Portable"];
+    NSURL *module = [bundle URLForResource:@"pmd" withExtension:@"wasm"
+                              subdirectory:@"Portable"];
+    if (!template || !script || !module)
+        return nil;
+
+    NSString *page = [NSString stringWithContentsOfURL:template
+        encoding:NSUTF8StringEncoding error:NULL];
+    if (!page)
+        return nil;
+
+    NSString *(^served)(NSURL *) = ^(NSURL *url) {
+        return MPPreviewURLForPath(url.path).absoluteString ?: @"";
+    };
+    page = [page stringByReplacingOccurrencesOfString:@"__PMD_SCRIPT__"
+                                           withString:served(script)];
+    page = [page stringByReplacingOccurrencesOfString:@"__PMD_WASM__"
+                                           withString:served(module)];
+    page = [page stringByReplacingOccurrencesOfString:@"__PMD_FILE__"
+                                           withString:served(file)];
+    NSString *says = NSLocalizedString(
+        @"This document does not lay out.",
+        @"Said in the preview when a .pmd has no pages to show");
+    page = [page stringByReplacingOccurrencesOfString:@"__PMD_NO_LAYOUT__"
+                                           withString:says];
+    NSString *name = title.length ? title : @"Portable Markdown";
+    return [page stringByReplacingOccurrencesOfString:@"__PMD_TITLE__"
+                                           withString:name];
+}
+
+
 @interface MPDocument ()
     <NSSplitViewDelegate, NSTextViewDelegate, NSWindowDelegate,
      MPSidebarControllerDelegate,
@@ -238,13 +303,6 @@ NSString * const kMPPortableMarkdownType = @"com.portablemarkdown.pmd";
  * session is a lock somebody has to remember about.
  */
 @property (assign, nonatomic) BOOL readOnly;
-/** Whether this text was read out of a Portable Markdown file.
- *
- * It opens locked because of this: `.pmd` is a format this application can
- * read and cannot write, and a save that turned somebody's document into
- * plain Markdown — losing its style, its layout and its signature along
- * the way — would be worse than not saving at all.
- */
 /// What the `.pmd` this document came from held and this one does not
 /// model, so that writing it again does not throw it away.
 @property (strong, nonatomic) MPPortableKeepsakes *portableKeepsakes;
@@ -253,6 +311,12 @@ NSString * const kMPPortableMarkdownType = @"com.portablemarkdown.pmd";
 @property (strong, nonatomic) MPPortableWriting *portableWriting;
 /// Why a file called `.pmd` was opened as plain text, if it was.
 @property (copy, nonatomic) NSString *notPortableAfterAll;
+/// Set while the editor's own text is being replaced by what a pasted
+/// Portable Markdown document said, so that reading does not read itself.
+@property (assign, nonatomic) BOOL readingPortablePaste;
+/// Whether the preview is showing the pages of a Portable Markdown
+/// document, in which case a change is a refresh and not a new page.
+@property (assign, nonatomic) BOOL showingPortablePages;
 @property (strong, nonatomic)
     NSTitlebarAccessoryViewController *readOnlyBadge;
 /// The mark in the title bar that says which format this is written in.
@@ -1925,6 +1989,17 @@ static NSString * const kMPScrollReporterSource =
     if (![typeName isEqualToString:kMPPortableMarkdownType])
         return [self.editor.string dataUsingEncoding:NSUTF8StringEncoding];
 
+    // Text that already is a Portable Markdown document — typed out by
+    // hand, or pasted and put back by an undo — is written as it stands.
+    // Wrapping it would give a document whose body is a document.
+    NSString *written = self.editor.string ?: @"";
+    if (MPPortableInText(written))
+    {
+        self.portableWriting = nil;
+        MPNote(@"portable markdown written: it already was one");
+        return [written dataUsingEncoding:NSUTF8StringEncoding];
+    }
+
     // Nothing is said here about what the format could not take with it:
     // this runs on every autosave, and a sheet that appears while somebody
     // is typing is a sheet nobody reads. The explicit save says it.
@@ -2412,6 +2487,35 @@ NS_INLINE BOOL MPIsWritingCommandAction(SEL action)
     if (NSIntersectionRange(textView.markedRange, range).length)
         return YES;
 
+    // A whole Portable Markdown document has been pasted, or dropped, into
+    // the editor. Opening one as a file reads it; arriving this way it used
+    // to sit there as its own source — `%PMD:meta` and all — and the next
+    // save wrapped that source in a second document. Let the text land, so
+    // that one undo gives the source back and a second takes the paste
+    // away, and read it once it has.
+    // Undoing the reading puts the source back; reading it again there and
+    // then would make the undo a thing that does nothing.
+    NSUndoManager *undo = textView.undoManager;
+    if (!self.readingPortablePaste && str.length
+        && !undo.isUndoing && !undo.isRedoing)
+    {
+        MPPortableDocument *pasted = MPPortableInText(str);
+        if (pasted)
+        {
+            BOOL whole = (range.location == 0
+                          && range.length == textView.string.length);
+            NSRange landed = NSMakeRange(range.location, str.length);
+            // Late enough that the paste has closed its own undo group:
+            // the reading is then a step of its own, and one undo steps
+            // back to the source rather than to an empty document.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                         (int64_t)(0.05 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [self readWhatWasPasted:pasted at:landed whole:whole];
+            });
+        }
+    }
+
     if (self.preferences.editorCompleteMatchingCharacters)
     {
         BOOL strikethrough = self.preferences.extensionStrikethough;
@@ -2432,6 +2536,67 @@ NS_INLINE BOOL MPIsWritingCommandAction(SEL action)
 	}
 
     return YES;
+}
+
+/** Turns a pasted Portable Markdown document into the Markdown it holds.
+ *
+ * The same reading a `.pmd` gets when it is opened: the meta section
+ * becomes front matter, the pictures become addresses the editor can show,
+ * and the sections this editor has no place for — the style, the layout —
+ * are kept aside so that writing the document again does not throw them
+ * away. That last part only when the paste is the whole document and
+ * nothing has been saved yet: a document pasted into a document is text,
+ * not a format to adopt.
+ */
+- (void)readWhatWasPasted:(MPPortableDocument *)document
+                       at:(NSRange)landed
+                    whole:(BOOL)whole
+{
+    MPEditorView *editor = self.editor;
+    if (NSMaxRange(landed) > editor.string.length)
+        return;         // The text moved under us; better to leave it be.
+    if (!MPPortableInText([editor.string substringWithRange:landed]))
+        return;         // Not what was pasted any more.
+
+    NSString *text = MPMarkdownFromPortable(document);
+    if (!text.length)
+        return;
+
+    // So that the paste and the reading are two steps and not one: the
+    // first undo gives the source back, the second takes the paste away.
+    // The group the paste is in is closed and another opened in its place,
+    // which leaves the count where the run loop expects to find it. Both
+    // happen before the editor is asked, because that is where it writes
+    // down how to undo what it is about to do.
+    [editor breakUndoCoalescing];
+    NSUndoManager *undo = editor.undoManager;
+    if (undo.groupingLevel > 0)
+    {
+        [undo endUndoGrouping];
+        [undo beginUndoGrouping];
+    }
+    if (![editor shouldChangeTextInRange:landed replacementString:text])
+        return;
+
+    self.readingPortablePaste = YES;
+    [editor replaceCharactersInRange:landed withString:text];
+    self.readingPortablePaste = NO;
+    [editor didChangeText];
+    [editor breakUndoCoalescing];
+    editor.selectedRange = NSMakeRange(landed.location + text.length, 0);
+    MPNote(@"portable markdown pasted: %lu characters read as %lu, %@",
+           (unsigned long)landed.length, (unsigned long)text.length,
+           whole ? @"the whole document" : @"part of one");
+
+    if (!whole || self.fileURL)
+        return;
+    self.portableKeepsakes = document.keepsakes;
+    if (!self.writesPortableMarkdown)
+    {
+        self.fileType = kMPPortableMarkdownType;
+        [self formatChanged];
+        MPNote(@"portable markdown: this document now writes .pmd");
+    }
 }
 
 #pragma mark - Fake NSTextViewDelegate
@@ -3083,7 +3248,19 @@ NS_INLINE BOOL MPWikiTargetExists(NSURL *directory, NSString *target)
     
     if (self.printing)
         return;
-    
+
+    // A Portable Markdown document is not shown as this markup: it is shown
+    // as the pages the format says it has, drawn by the implementation the
+    // format calls its reference. The Markdown rendering above still runs —
+    // the outline, the word count and the export all read it — but the
+    // preview is pages.
+    if (self.writesPortableMarkdown)
+    {
+        [self showPortablePages];
+        return;
+    }
+    self.showingPortablePages = NO;
+
     self.alreadyRenderingInWeb = YES;
 
     if (self.preferences.htmlWikiLinks)
@@ -3139,6 +3316,60 @@ NS_INLINE BOOL MPWikiTargetExists(NSURL *directory, NSString *target)
     [self loadPreviewHTML:html baseURL:baseUrl];
     self.currentBaseUrl = baseUrl;
     self.currentHeadHTML = head;
+}
+
+
+/** Shows the document as the pages the format gives it.
+ *
+ * The document is written out as Portable Markdown — the same bytes a save
+ * would put on disk, pictures, style and all — and the page that shows it
+ * hands those bytes to the reference implementation, which answers with one
+ * picture per page. So the preview is not this application's idea of what
+ * the document looks like: it is what the format says it looks like.
+ *
+ * The page is loaded once. Every change after that is a refresh inside it,
+ * which keeps the module compiled and the reader where they were.
+ */
+- (void)showPortablePages
+{
+    NSURL *directory = self.previewScratchDirectory;
+    if (!directory)
+        return;
+
+    NSData *bytes = [self dataOfType:kMPPortableMarkdownType error:NULL];
+    if (!bytes)
+        return;
+    NSURL *file = [directory URLByAppendingPathComponent:@"document.pmd"];
+    if (![bytes writeToURL:file atomically:YES])
+        return;
+
+    if (self.showingPortablePages && self.isPreviewReady && self.preview)
+    {
+        [self.preview evaluateJavaScript:
+            @"window.pmdRefresh && window.pmdRefresh()"
+                       completionHandler:nil];
+        return;
+    }
+
+    NSString *page = MPPortablePreviewPage(file, self.displayName);
+    if (!page)
+    {
+        MPNote(@"portable pages: the viewer is not in the bundle");
+        return;
+    }
+
+    NSURL *written = [directory URLByAppendingPathComponent:@"preview.html"];
+    if (![page writeToURL:written atomically:YES
+                 encoding:NSUTF8StringEncoding error:NULL])
+        return;
+
+    self.showingPortablePages = YES;
+    // The next Markdown render loads a page of its own: these two describe
+    // the page that is up, and the one that is up is not Markdown.
+    self.currentHeadHTML = nil;
+    self.currentBaseUrl = nil;
+    [self.preview loadRequest:[NSURLRequest requestWithURL:
+        MPPreviewURLForPath(written.path)]];
 }
 
 
@@ -4580,6 +4811,20 @@ static NSString * const kMPDocxHeadingToken = @"MPHDGPLACEHOLDER";
 }
 
 
+/** What follows a document changing which format it is written in.
+ *
+ * The badge says which of the two it is now, and the preview is of the
+ * other kind: Markdown is shown as the page it makes, Portable Markdown as
+ * the pages the format gives it.
+ */
+- (void)formatChanged
+{
+    self.showingPortablePages = NO;
+    [self updateFormatBadge];
+    [self.renderer parseAndRenderNow];
+}
+
+
 - (void)writeInFormat:(NSString *)type
 {
     NSString *previous = self.fileType ?: kMPMarkdownType;
@@ -4605,7 +4850,7 @@ static NSString * const kMPDocxHeadingToken = @"MPHDGPLACEHOLDER";
         self.fileType = previous;       // the panel was closed, not used
         return;
     }
-    [self updateFormatBadge];
+    [self formatChanged];
     [self sayWhatTheFormatLeftOut];
 }
 
@@ -4620,6 +4865,7 @@ static NSString * const kMPDocxHeadingToken = @"MPHDGPLACEHOLDER";
     NSString *why = self.notPortableAfterAll;
     self.notPortableAfterAll = nil;
     self.fileType = kMPMarkdownType;
+    [self formatChanged];
 
     [self say:NSLocalizedString(
             @"This is not a Portable Markdown document",

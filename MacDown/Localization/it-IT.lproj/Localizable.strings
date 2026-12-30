@@ -769,3 +769,5 @@
 "It does not open with %PMD-, which is what says a file is one." = "Non comincia con %PMD-, che è quello che dice se un file lo è.";
 "This is not a Portable Markdown document" = "Questo non è un documento Portable Markdown";
 "%@\n\nIt is open as text, and it will be saved as text." = "%@\n\nÈ aperto come testo, e come testo verrà salvato.";
+
+"This document does not lay out." = "Questo documento non si impagina.";

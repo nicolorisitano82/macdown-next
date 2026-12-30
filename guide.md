@@ -508,6 +508,22 @@ clipboard, if there is one — and writes the page as a Markdown file.
   one, leaving the first where it is. The two are complementary: Markdown is
   a file among files with its pictures beside it, Portable Markdown is one
   file that carries them.
+- **The preview of a `.pmd` is drawn by the format's own implementation.**
+  A Portable Markdown document has directives, attributes and page
+  references that are not Markdown, a style of its own, and above all
+  pages. Shown as Markdown it is a different document. So the preview hands
+  the document to pmd-rs — the reference implementation, MIT, built as a
+  WebAssembly module and carried in the application — which answers with
+  one SVG per page: what you see is what the format says the document
+  looks like, down to where the lines break. Typing redraws the pages in
+  the viewer that is already up.
+- **A `.pmd` written here carries the faces it is set in.** A file with no
+  font inside it does not lay out at all, in any reader of the format, so a
+  document with no style of its own is given the one the format's compiler
+  writes and the five Latin faces it names — Noto Serif and Noto Sans Mono,
+  under the Open Font License, whose notice travels in the style. A
+  document that brings its own style is left alone, and the faces that
+  style names are written back with it.
 - **What a `.pmd` brought with it goes back into it.** The style, a form,
   the comments and any section this application does not model are written
   back word for word — a file read and written again is the same file, byte
