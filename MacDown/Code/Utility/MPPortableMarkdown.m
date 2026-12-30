@@ -103,6 +103,29 @@ static const NSUInteger kMPHeaderBytes = 64;
 
 #pragma mark - Recognising one
 
+/// How far into the bytes the header can start: a byte-order mark, and
+/// whatever blank lines a tool on the way put in front of it.
+static NSUInteger MPStartOfHeader(NSData *data)
+{
+    const unsigned char *bytes = data.bytes;
+    NSUInteger at = 0;
+
+    // A UTF-8 byte-order mark. The format says a file has none, and a
+    // reader that refuses somebody their document over three invisible
+    // bytes has helped nobody: the same reason the carriage returns are
+    // stepped over rather than complained about.
+    if (data.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB
+            && bytes[2] == 0xBF)
+        at = 3;
+
+    while (at < data.length && at < 64
+           && (bytes[at] == ' ' || bytes[at] == '\t'
+               || bytes[at] == '\n' || bytes[at] == '\r'))
+        at++;
+    return at;
+}
+
+
 BOOL MPIsPortableMarkdown(NSData *data)
 {
     // The bytes rather than a string: a file whose text is not UTF-8 is
@@ -110,16 +133,18 @@ BOOL MPIsPortableMarkdown(NSData *data)
     // different answer from "this is not one".
     static const char header[] = "%PMD-";
     static const size_t length = sizeof(header) - 1;
-    if (data.length < length + 1)
+
+    NSUInteger at = MPStartOfHeader(data);
+    if (data.length < at + length + 1)
         return NO;
 
     const unsigned char *bytes = data.bytes;
-    if (memcmp(bytes, header, length) != 0)
+    if (memcmp(bytes + at, header, length) != 0)
         return NO;
 
     // `%PMD-` and then a version: anything else carrying those five
     // characters at the front is not this format.
-    unsigned char first = bytes[length];
+    unsigned char first = bytes[at + length];
     return first >= '0' && first <= '9';
 }
 
@@ -296,6 +321,12 @@ MPPortableDocument *MPReadPortableMarkdown(NSData *data, NSError **error)
     text = [text stringByReplacingOccurrencesOfString:@"\r\n"
                                            withString:@"\n"];
     text = [text stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+
+    // Whatever sits in front of the header — a byte-order mark, a blank
+    // line — is not part of the document.
+    NSRange header = [text rangeOfString:kMPHeader];
+    if (header.location != NSNotFound && header.location > 0)
+        text = [text substringFromIndex:header.location];
 
     NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
     MPPortableDocument *document = [[MPPortableDocument alloc] init];

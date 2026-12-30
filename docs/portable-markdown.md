@@ -67,6 +67,19 @@ un'immagine vuota senza dire niente. Gli a capo li toglie già il lettore —
 la specifica dice che vanno ignorati — e quello che resta deve decodificarsi
 o è `bad-base64`, che è il nome che gli dà la specifica.
 
+**Quello che c'è davanti all'intestazione si scavalca.** Un file scritto
+altrove può avere un BOM — tre byte invisibili che il formato vieta — o una
+riga vuota prima di `%PMD-`. Rifiutare per quello il documento di qualcuno
+non aiuta nessuno, ed è la stessa ragione per cui i ritorni a capo di
+Windows si tolgono invece di far fallire la lettura.
+
+**Un `.pmd` che non lo è si apre lo stesso, e lo dice.** Se il contenuto non
+si legge come PMD — non comincia con `%PMD-`, oppure non ha un corpo — il
+documento si apre **come testo** e smette di essere un documento PMD: così
+sullo schermo c'è comunque il file, e il salvataggio successivo non può
+riscriverlo come un PMD il cui corpo è il testo di un PMD. L'applicazione
+dice cosa non andava.
+
 **Si legge, non si convalida.** La specifica elenca una trentina di errori
 di validità, e nessuno di quelli impedisce di far vedere a una persona cosa
 c'è scritto nel suo documento. Un `\r` di troppo — che per la specifica è un

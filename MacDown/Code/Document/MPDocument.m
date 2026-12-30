@@ -251,6 +251,8 @@ NSString * const kMPPortableMarkdownType = @"com.portablemarkdown.pmd";
 /// What came of writing it last, so an explicit save can say what the
 /// format could not take with it.
 @property (strong, nonatomic) MPPortableWriting *portableWriting;
+/// Why a file called `.pmd` was opened as plain text, if it was.
+@property (copy, nonatomic) NSString *notPortableAfterAll;
 @property (strong, nonatomic)
     NSTitlebarAccessoryViewController *readOnlyBadge;
 /// The mark in the title bar that says which format this is written in.
@@ -1523,6 +1525,8 @@ static NSString * const kMPScrollReporterSource =
         // Which format this document is written in was decided while
         // reading it, or when it was made, and in both cases before this
         // window existed.
+        if (self.notPortableAfterAll)
+            [self sayItIsNotPortableAfterAll];
         [self updateFormatBadge];
         if (self.readOnly)
         {
@@ -1667,6 +1671,25 @@ static NSString * const kMPScrollReporterSource =
 }
 
 
+/** What a file's contents would look like in this document's editor.
+ *
+ * For a Markdown document, itself. For a Portable Markdown one, the
+ * document the file makes: the file holds the sections and the base64,
+ * the editor holds what they say. Comparing the two as they stand would
+ * make every `.pmd` look changed the moment it was saved — and the watcher
+ * would reload it, or ask about it, every time.
+ */
+- (NSString *)textAsShownFor:(NSString *)contents
+{
+    if (!self.writesPortableMarkdown || !contents.length)
+        return contents;
+
+    NSData *bytes = [contents dataUsingEncoding:NSUTF8StringEncoding];
+    MPPortableDocument *read = MPReadPortableMarkdown(bytes, NULL);
+    return read ? MPMarkdownFromPortable(read) : contents;
+}
+
+
 - (void)fileChangedOutside
 {
     NSURL *url = self.fileURL;
@@ -1676,6 +1699,9 @@ static NSString * const kMPScrollReporterSource =
     NSString *onDisk = [NSString stringWithContentsOfURL:url
                                                 encoding:NSUTF8StringEncoding
                                                    error:NULL];
+
+    onDisk = [self textAsShownFor:onDisk];
+
     MPExternalChange what = MPExternalChangeFor(
         onDisk, self.editor.string, self.isDocumentEdited,
         MPFileIsMissing(url));
@@ -1945,6 +1971,17 @@ static NSString * const kMPScrollReporterSource =
     if (!content)
         return NO;
 
+    // Named `.pmd` and not one. Opening it as text is the useful answer —
+    // the reader still sees their file — but it must not stay a document
+    // that writes Portable Markdown, or the next save would make a .pmd
+    // whose body is the text of a .pmd.
+    if ([self.fileType isEqualToString:kMPPortableMarkdownType])
+    {
+        self.notPortableAfterAll = NSLocalizedString(
+            @"It does not open with %PMD-, which is what says a file is one.",
+            @"A .pmd that is not a Portable Markdown document");
+    }
+
     self.loadedString = content;
     [self reloadFromLoadedString];
     return YES;
@@ -1967,11 +2004,16 @@ static NSString * const kMPScrollReporterSource =
     MPPortableDocument *document = MPReadPortableMarkdown(data, &reading);
     if (!document)
     {
+        // It opens like one and is not one. Refusing to open it would
+        // leave the reader with an alert and no document; this leaves them
+        // with their file, as text, and says what is wrong with it.
         MPNote(@"portable markdown: not read, %@",
                reading.localizedDescription);
-        if (outError)
-            *outError = reading;
-        return NO;
+        self.notPortableAfterAll = reading.localizedDescription;
+        self.loadedString = [[NSString alloc] initWithData:data
+            encoding:NSUTF8StringEncoding] ?: @"";
+        [self reloadFromLoadedString];
+        return YES;
     }
 
     MPNote(@"portable markdown %@: %lu metadata, %lu assets, left behind %@",
@@ -4565,6 +4607,26 @@ static NSString * const kMPDocxHeadingToken = @"MPHDGPLACEHOLDER";
     }
     [self updateFormatBadge];
     [self sayWhatTheFormatLeftOut];
+}
+
+
+/** Said once, when a file called `.pmd` turns out not to be one.
+ *
+ * And the document stops being one: it is written back as the text it is,
+ * so that opening a file this application cannot read cannot damage it.
+ */
+- (void)sayItIsNotPortableAfterAll
+{
+    NSString *why = self.notPortableAfterAll;
+    self.notPortableAfterAll = nil;
+    self.fileType = kMPMarkdownType;
+
+    [self say:NSLocalizedString(
+            @"This is not a Portable Markdown document",
+            @"A .pmd this application could not read")
+         text:[NSString stringWithFormat:NSLocalizedString(
+            @"%@\n\nIt is open as text, and it will be saved as text.",
+            @"What happens to a .pmd that could not be read"), why ?: @""]];
 }
 
 

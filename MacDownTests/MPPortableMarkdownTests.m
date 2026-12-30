@@ -14,8 +14,11 @@
 @interface MPDocument (PortableTesting)
 @property (assign, nonatomic) BOOL readOnly;
 @property (readonly, nonatomic) BOOL writesPortableMarkdown;
+@property (nonatomic) BOOL askingAboutTheFile;
 - (IBAction)writeAsPortableMarkdown:(id)sender;
 - (IBAction)writeAsMarkdown:(id)sender;
+- (void)fileChangedOutside;
+- (NSString *)textAsShownFor:(NSString *)contents;
 @end
 
 
@@ -217,6 +220,32 @@ static NSString * const kMPPixel =
         @"%PMD-0.1\r\n%PMD:meta\r\ntitle: T\r\n%PMD:body\r\nciao\r\n"
         @"%PMD:end\r\n"];
     XCTAssertEqualObjects([document firstValueFor:@"title"], @"T");
+    XCTAssertEqualObjects(document.body, @"ciao\n");
+}
+
+- (void)testAByteOrderMarkInFrontOfItIsSteppedOver
+{
+    // The format says a file has none. One that has it anyway is still
+    // somebody's document, and three invisible bytes are no reason to
+    // refuse it.
+    NSMutableData *data = [NSMutableData dataWithBytes:"\xEF\xBB\xBF"
+                                                length:3];
+    [data appendData:[self dataOf:
+        @"%PMD-0.1\n%PMD:meta\ntitle: T\n%PMD:body\nciao\n%PMD:end\n"]];
+    XCTAssertTrue(MPIsPortableMarkdown(data));
+
+    NSError *error = nil;
+    MPPortableDocument *document = MPReadPortableMarkdown(data, &error);
+    XCTAssertNotNil(document, @"%@", error);
+    XCTAssertEqualObjects(document.version, @"0.1");
+    XCTAssertEqualObjects([document firstValueFor:@"title"], @"T");
+    XCTAssertEqualObjects(document.body, @"ciao\n");
+}
+
+- (void)testBlankLinesInFrontOfItAreSteppedOverToo
+{
+    MPPortableDocument *document = [self read:
+        @"\n\n  \n%PMD-0.1\n%PMD:body\nciao\n%PMD:end\n"];
     XCTAssertEqualObjects(document.body, @"ciao\n");
 }
 
@@ -733,6 +762,83 @@ static NSString * const kMPPixel =
     XCTAssertFalse(document.readOnly);
     XCTAssertFalse(document.writesPortableMarkdown);
     XCTAssertEqualObjects(document.markdown, @"# Solo Markdown\n");
+}
+
+- (void)testAFileCalledPmdThatIsNotOneOpensAsTextAndStaysText
+{
+    MPDocument *document = [self open:@"# Solo Markdown, con un altro nome\n"
+                                named:@"bugiardo.pmd"];
+    // Still their file on screen, and no longer a document that would
+    // write Portable Markdown over it.
+    XCTAssertEqualObjects(document.markdown,
+                          @"# Solo Markdown, con un altro nome\n");
+    XCTAssertFalse(document.writesPortableMarkdown);
+
+    NSURL *again = [self.folder URLByAppendingPathComponent:@"ancora.pmd"];
+    XCTAssertTrue([document writeToURL:again ofType:document.fileType
+                                 error:NULL]);
+    XCTAssertEqualObjects([NSString stringWithContentsOfURL:again
+        encoding:NSUTF8StringEncoding error:NULL],
+        @"# Solo Markdown, con un altro nome\n");
+}
+
+- (void)testOneThatOpensLikeOneAndIsBrokenAlsoOpensAsText
+{
+    // The header is there and the body is not: the reader cannot make a
+    // document of it, and refusing to open would leave nothing on screen.
+    MPDocument *document = [self open:@"%PMD-0.1\n%PMD:meta\ntitle: T\n"
+                                       @"%PMD:end\n" named:@"rotto.pmd"];
+    XCTAssertTrue([document.markdown hasPrefix:@"%PMD-0.1\n"]);
+    XCTAssertFalse(document.writesPortableMarkdown);
+}
+
+- (void)testAFileWithAByteOrderMarkStillOpensAsOne
+{
+    NSURL *file = [self.folder URLByAppendingPathComponent:@"bom.pmd"];
+    NSMutableData *data = [NSMutableData dataWithBytes:"\xEF\xBB\xBF"
+                                                length:3];
+    [data appendData:[@"%PMD-0.1\n%PMD:meta\ntitle: T\n%PMD:body\nciao\n"
+                       @"%PMD:end\n" dataUsingEncoding:NSUTF8StringEncoding]];
+    XCTAssertTrue([data writeToURL:file atomically:YES]);
+
+    XCTestExpectation *opened = [self expectationWithDescription:@"opened"];
+    __block MPDocument *document = nil;
+    [[NSDocumentController sharedDocumentController]
+        openDocumentWithContentsOfURL:file display:YES
+                    completionHandler:^(NSDocument *made, BOOL wasOpen,
+                                        NSError *error) {
+        document = (MPDocument *)made;
+        [opened fulfill];
+    }];
+    [self waitForExpectationsWithTimeout:10.0 handler:nil];
+    self.document = document;
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:5.0];
+    while (!document.markdown.length && [until timeIntervalSinceNow] > 0.0)
+    {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    XCTAssertTrue(document.writesPortableMarkdown);
+    XCTAssertEqualObjects(document.markdown, @"---\ntitle: T\n---\n\nciao\n");
+}
+
+- (void)testTheFileOnDiskIsComparedWithWhatItWouldSay
+{
+    // The file holds sections and base64; the editor holds the document
+    // they make. Compared as they stand, every .pmd would look changed the
+    // moment it was saved, and the watcher would reload it — or ask about
+    // it — every time.
+    NSString *file = @"%PMD-0.1\n%PMD:meta\ntitle: T\n%PMD:body\nciao\n"
+        @"%PMD:end\n";
+    MPDocument *portable = [self open:file named:@"confronto.pmd"];
+    XCTAssertEqualObjects([portable textAsShownFor:file], portable.markdown);
+    [portable close];
+    self.document = nil;
+
+    // A Markdown document compares with itself, as it always did.
+    MPDocument *markdown = [self open:@"# Testo\n" named:@"testo.md"];
+    XCTAssertEqualObjects([markdown textAsShownFor:@"# Altro\n"],
+                          @"# Altro\n");
 }
 
 - (void)testSavingOneBackKeepsWhatTheFileBroughtWithIt

@@ -764,3 +764,8 @@
 "The format wants every picture inside the file. These are addresses, and they stayed addresses:\n%@" = "Il formato vuole ogni immagine dentro il file. Queste sono indirizzi, e indirizzi sono restate:\n%@";
 "The format's metadata is one key and one value per line. These lines of front matter have no place in it:\n%@" = "I metadati del formato sono una chiave e un valore per riga. Queste righe di front matter non ci stanno:\n%@";
 "A recorded layout and a signature describe the text as it was. The text has changed, so these were left out: %@" = "Un'impaginazione registrata e una firma descrivono il testo com'era. Il testo è cambiato, quindi sono restate fuori: %@";
+
+/* Un .pmd che non lo è */
+"It does not open with %PMD-, which is what says a file is one." = "Non comincia con %PMD-, che è quello che dice se un file lo è.";
+"This is not a Portable Markdown document" = "Questo non è un documento Portable Markdown";
+"%@\n\nIt is open as text, and it will be saved as text." = "%@\n\nÈ aperto come testo, e come testo verrà salvato.";

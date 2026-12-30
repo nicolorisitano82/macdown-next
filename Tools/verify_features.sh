@@ -987,6 +987,14 @@ if command -v clang > /dev/null 2>&1 \
         sh -c '! "$0" "$1" > /dev/null 2>&1' \
         "$WORK/portable-probe" "$WORK/non-pmd.md"
 
+    # Un file scritto da qualcun altro può avere un BOM davanti, che il
+    # formato vieta: rifiutarlo per tre byte invisibili non aiuta nessuno.
+    printf '\357\273\277' > "$WORK/bom.pmd"
+    cat "$PMD" >> "$WORK/bom.pmd"
+    ok "un BOM davanti non gli impedisce di aprirsi" \
+        sh -c '"$0" "$1" | grep -q "# Verbale di prova"' \
+        "$WORK/portable-probe" "$WORK/bom.pmd"
+
     # L'altra direzione: un documento Markdown con la sua figura accanto
     # diventa un file solo, e riletto torna quello di prima.
     GIRO="$WORK/giro"
