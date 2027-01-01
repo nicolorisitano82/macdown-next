@@ -64,7 +64,10 @@ getting a document out of the app in a shape someone else can open.
   PageMaker uses too. A document is written in one format or the other, and
   which one is decided when it is made (⌘N for Markdown, ⌃⌘N for this) or by
   the file that was opened; pasting a whole PMD document into the editor
-  reads it rather than leaving its source there; File ▸ Write as… changes
+  reads it rather than leaving its source there; the pages in the preview
+  are drawn by the format's own implementation, and carry a layer of their
+  words, so a page can be selected, copied and clicked into; File ▸ Write
+  as… changes
   it, by saving a file of
   its own in the other format and leaving the first where it is. What a
   `.pmd` held and this application does not model — the style, a form, the

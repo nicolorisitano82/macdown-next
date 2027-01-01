@@ -517,6 +517,15 @@ clipboard, if there is one — and writes the page as a Markdown file.
   one SVG per page: what you see is what the format says the document
   looks like, down to where the lines break. Typing redraws the pages in
   the viewer that is already up.
+- **The words on a page are text, not a picture of one.** Over each page
+  lies a layer of the words the implementation placed, written in the very
+  faces the document carries and visible to nobody: select and copy from a
+  page and you get the sentence, with its spaces and its line ends. Click a
+  word and the caret goes to that word in the editor, with the focus, so
+  you can write; move the caret in the editor and the word it is in is
+  marked on the page. A word the writer never typed — a page number, a line
+  of a table of contents — is drawn but points nowhere, and clicking it
+  does nothing rather than something nearly right.
 - **A `.pmd` written here carries the faces it is set in.** A file with no
   font inside it does not lay out at all, in any reader of the format, so a
   document with no style of its own is given the one the format's compiler

@@ -23,6 +23,7 @@
 @property (unsafe_unretained) IBOutlet NSTextView *editor;
 @property (strong, nonatomic) WKWebView *preview;
 - (void)showPortablePages;
+@property (copy, nonatomic) NSArray<NSString *> *portableWords;
 @end
 
 
@@ -1171,6 +1172,168 @@ static NSString * const kMPPixel =
             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
     }
     XCTAssertNotEqualObjects(drawing(), before);
+}
+
+/// Waits until that word is on a page, and says how many words are.
+///
+/// Waiting for "a word, any word" is waiting for the wrong thing: the
+/// first drawing of a document can be an earlier state of it — a title
+/// and a page number — and a test that went ahead at that moment would
+/// look for a word that is two keystrokes away from existing.
+- (NSNumber *)waitFor:(NSString *)word of:(MPDocument *)document
+{
+    NSString *script = [NSString stringWithFormat:
+        @"(function(){var all=[].slice.call("
+        @"document.querySelectorAll('.pmd-layer span'));"
+        @"return all.filter(function(e){return e.textContent==='%@';})"
+        @".length ? all.length : 0;})()", word];
+
+    NSNumber *words = nil;
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:60.0];
+    while ([until timeIntervalSinceNow] > 0.0)
+    {
+        words = [self askThePreview:script of:document];
+        if (words.integerValue > 0)
+            break;
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    }
+    // Said here rather than left to whatever the test goes on to check:
+    // a page that never drew is one failure, not three strange ones.
+    XCTAssertGreaterThan(words.integerValue, 0,
+                         @"«%@» non è finita su nessuna pagina", word);
+    return words;
+}
+
+/// A document with enough on its page that a word can be pointed at.
+- (MPDocument *)pagesNamed:(NSString *)name
+{
+    MPPortableWriting *writing = MPWritePortableMarkdown(
+        @"# Titolo\n\nDel testo, abbastanza perché una pagina ci sia.\n",
+        nil, nil);
+    NSString *text = [[NSString alloc] initWithData:writing.data
+                                           encoding:NSUTF8StringEncoding];
+    return [self open:text named:name];
+}
+
+- (void)testTheWordsOnAPageAreTextThatCanBeSelectedAndCopied
+{
+    MPDocument *document = [self pagesNamed:@"parole.pmd"];
+    NSNumber *words = [self waitFor:@"abbastanza" of:document];
+    NSString *dump = [self askThePreview:
+        @"JSON.stringify({p:document.querySelectorAll('.pmd-page').length,"
+        @"t:[].slice.call(document.querySelectorAll('.pmd-layer span'))"
+        @".map(function(e){return e.textContent;}),"
+        @"problems:document.getElementById('pmd-problems').textContent})"
+                                      of:document];
+    XCTAssertGreaterThan(words.integerValue, 5, @"parole: %@ — %@",
+                         words, dump);
+
+    // Picked out of the page, the words come with the spaces between
+    // them: a page that copies as "Deltesto,abbastanza" is a page nobody
+    // can quote from.
+    NSString *copied = [self askThePreview:
+        @"(function(){var s=[].slice.call("
+        @"document.querySelectorAll('.pmd-layer span'));"
+        @"var a=s.filter(function(e){return e.textContent==='Del';})[0];"
+        @"var b=s.filter(function(e){"
+        @"return e.textContent==='abbastanza';})[0];"
+        @"var r=document.createRange();r.setStart(a.firstChild,0);"
+        @"r.setEnd(b.firstChild,b.textContent.length);"
+        @"var sel=getSelection();sel.removeAllRanges();sel.addRange(r);"
+        @"return sel.toString();})()" of:document];
+    XCTAssertEqualObjects(copied, @"Del testo, abbastanza", @"%@", copied);
+
+    // And none of it can be seen: what is read is the page underneath.
+    NSString *colour = [self askThePreview:
+        @"getComputedStyle(document.querySelector('.pmd-layer span')).color"
+                                        of:document];
+    XCTAssertEqualObjects(colour, @"rgba(0, 0, 0, 0)", @"%@", colour);
+}
+
+- (void)testAnAskToDrawThatArrivesMidReadingIsAnsweredAndNotDropped
+{
+    MPDocument *document = [self pagesNamed:@"corsa.pmd"];
+    [self waitFor:@"abbastanza" of:document];
+
+    NSInteger before =
+        [[self askThePreview:@"window.pmdDrawn" of:document] integerValue];
+    XCTAssertGreaterThan(before, 0);
+
+    // Two asks in the same turn: the second one cannot help but arrive
+    // while the first is still reading the file. Somebody writing sends
+    // exactly this, a keystroke at a time, and a viewer that drops what
+    // arrives mid-reading stops at whatever it happened to catch — the
+    // document then goes quiet and nothing ever asks again.
+    [self askThePreview:@"window.pmdRefresh(); window.pmdRefresh(); 1"
+                     of:document];
+
+    NSInteger after = before;
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:20.0];
+    while (after < before + 2 && [until timeIntervalSinceNow] > 0.0)
+    {
+        after = [[self askThePreview:@"window.pmdDrawn" of:document]
+                    integerValue];
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    XCTAssertGreaterThanOrEqual(after, before + 2,
+                                @"disegni: %ld → %ld", (long)before,
+                                (long)after);
+}
+
+- (void)testClickingAWordOnAPagePutsTheCaretOnItInTheEditor
+{
+    MPDocument *document = [self pagesNamed:@"clic.pmd"];
+    [self waitFor:@"abbastanza" of:document];
+
+    NSRange word = [document.editor.string rangeOfString:@"abbastanza"];
+    XCTAssertNotEqual(word.location, (NSUInteger)NSNotFound);
+    document.editor.selectedRange = NSMakeRange(0, 0);
+
+    [self askThePreview:
+        @"(function(){var s=[].slice.call("
+        @"document.querySelectorAll('.pmd-layer span'));"
+        @"var w=s.filter(function(e){"
+        @"return e.textContent==='abbastanza';})[0];"
+        @"var b=w.getBoundingClientRect();"
+        @"w.dispatchEvent(new MouseEvent('click',{bubbles:true,"
+        @"clientX:b.left+1,clientY:b.top+b.height/2}));return 1;})()"
+                     of:document];
+
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:10.0];
+    while (document.editor.selectedRange.location != word.location
+           && [until timeIntervalSinceNow] > 0.0)
+    {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    XCTAssertEqual(document.editor.selectedRange.location, word.location,
+                   @"la parola è a %lu", (unsigned long)word.location);
+}
+
+- (void)testTheCaretInTheEditorMarksTheWordOnThePage
+{
+    MPDocument *document = [self pagesNamed:@"segno.pmd"];
+    [self waitFor:@"abbastanza" of:document];
+
+    NSRange word = [document.editor.string rangeOfString:@"abbastanza"];
+    XCTAssertGreaterThan(document.portableWords.count, (NSUInteger)3,
+                         @"parole note: %@", document.portableWords);
+    document.editor.selectedRange = NSMakeRange(word.location + 2, 0);
+
+    NSString *marked = nil;
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:10.0];
+    while (![marked isEqualToString:@"abbastanza"]
+           && [until timeIntervalSinceNow] > 0.0)
+    {
+        marked = [self askThePreview:
+            @"(document.querySelector('.pmd-here')||{}).textContent||''"
+                                  of:document];
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    }
+    XCTAssertEqualObjects(marked, @"abbastanza");
 }
 
 - (void)testANewPortableDocumentIsOneFromTheStart

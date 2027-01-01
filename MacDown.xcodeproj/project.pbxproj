@@ -25,6 +25,7 @@
 		D1C00000000000000000000C /* MPAttributedSpansTests.m in Sources */ = {isa = PBXBuildFile; fileRef = D1C000000000000000000003 /* MPAttributedSpansTests.m */; };
 		D1C00000000000000000000D /* MPMarkdownText.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D9E01000000000000F2 /* MPMarkdownText.m */; };
 		1F0D9E0100000000000F40 /* MPPortableMarkdown.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D9E0100000000000F42 /* MPPortableMarkdown.m */; };
+		1F0D9E0100000000000F50 /* MPPortableWords.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D9E0100000000000F52 /* MPPortableWords.m */; };
 		D1B000000000000000000002 /* DocumentImport.m in Sources */ = {isa = PBXBuildFile; fileRef = D1B00000000000000000000A /* DocumentImport.m */; };
 		D1B000000000000000000003 /* MDOfficeImport.m in Sources */ = {isa = PBXBuildFile; fileRef = D1B00000000000000000000C /* MDOfficeImport.m */; };
 		D1B000000000000000000004 /* en.lproj in Resources */ = {isa = PBXBuildFile; fileRef = D1B00000000000000000000E /* en.lproj */; };
@@ -50,6 +51,7 @@
 		1F0D9E010000000000000EAF /* MDMCPTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D9E0100000000000000EA /* MDMCPTests.m */; };
 		1F0D9E0100000000000000A2 /* MPTextBundleTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D9E0100000000000000A5 /* MPTextBundleTests.m */; };
 		1F0D9E0100000000000F43 /* MPPortableMarkdownTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D9E0100000000000F44 /* MPPortableMarkdownTests.m */; };
+		1F0D9E0100000000000F53 /* MPPortableWordsTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 1F0D9E0100000000000F54 /* MPPortableWordsTests.m */; };
 		D2C000000000000000000014 /* MPRichExportTests.m in Sources */ = {isa = PBXBuildFile; fileRef = D2C000000000000000000013 /* MPRichExportTests.m */; };
 		D2C000000000000000000004 /* MPHeadingFixTests.m in Sources */ = {isa = PBXBuildFile; fileRef = D2C000000000000000000003 /* MPHeadingFixTests.m */; };
 		D2C000000000000000000002 /* MPHeadingSpaceTests.m in Sources */ = {isa = PBXBuildFile; fileRef = D2C000000000000000000001 /* MPHeadingSpaceTests.m */; };
@@ -424,6 +426,7 @@
 		1F0D9E0100000000000000A4 /* MPTextBundle.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MPTextBundle.h; sourceTree = "<group>"; };
 		1F0D9E0100000000000000A5 /* MPTextBundleTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPTextBundleTests.m; sourceTree = "<group>"; };
 		1F0D9E0100000000000F44 /* MPPortableMarkdownTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPPortableMarkdownTests.m; sourceTree = "<group>"; };
+		1F0D9E0100000000000F54 /* MPPortableWordsTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPPortableWordsTests.m; sourceTree = "<group>"; };
 		D2C000000000000000000013 /* MPRichExportTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPRichExportTests.m; sourceTree = "<group>"; };
 		D2C000000000000000000003 /* MPHeadingFixTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPHeadingFixTests.m; sourceTree = "<group>"; };
 		D2C000000000000000000001 /* MPHeadingSpaceTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPHeadingSpaceTests.m; sourceTree = "<group>"; };
@@ -586,6 +589,8 @@
 		1F0D9E01000000000000F2 /* MPMarkdownText.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPMarkdownText.m; sourceTree = "<group>"; };
 		1F0D9E0100000000000F41 /* MPPortableMarkdown.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MPPortableMarkdown.h; sourceTree = "<group>"; };
 		1F0D9E0100000000000F42 /* MPPortableMarkdown.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPPortableMarkdown.m; sourceTree = "<group>"; };
+		1F0D9E0100000000000F51 /* MPPortableWords.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MPPortableWords.h; sourceTree = "<group>"; };
+		1F0D9E0100000000000F52 /* MPPortableWords.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPPortableWords.m; sourceTree = "<group>"; };
 		1F0D9D64194AC7CF008E1856 /* MPUtilities.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPUtilities.m; sourceTree = "<group>"; };
 		1F0D9D69194AC7F7008E1856 /* MPEditorPreferencesViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MPEditorPreferencesViewController.h; sourceTree = "<group>"; };
 		1F0D9D6A194AC7F7008E1856 /* MPEditorPreferencesViewController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MPEditorPreferencesViewController.m; sourceTree = "<group>"; };
@@ -1203,6 +1208,8 @@
 				1F0D9E01000000000000F2 /* MPMarkdownText.m */,
 				1F0D9E0100000000000F41 /* MPPortableMarkdown.h */,
 				1F0D9E0100000000000F42 /* MPPortableMarkdown.m */,
+				1F0D9E0100000000000F51 /* MPPortableWords.h */,
+				1F0D9E0100000000000F52 /* MPPortableWords.m */,
 				1F0D9D63194AC7CF008E1856 /* MPUtilities.h */,
 				1F0D9D64194AC7CF008E1856 /* MPUtilities.m */,
 			);
@@ -1501,6 +1508,7 @@
 				D2C000000000000000000013 /* MPRichExportTests.m */,
 				1F0D9E0100000000000000A5 /* MPTextBundleTests.m */,
 				1F0D9E0100000000000F44 /* MPPortableMarkdownTests.m */,
+				1F0D9E0100000000000F54 /* MPPortableWordsTests.m */,
 				1F0D9E0100000000000000B5 /* MPPreviewSelectionTests.m */,
 				1F0D9E0100000000000000D2 /* MPMissingFileTests.m */,
 				1F0D9E0100000000000000EA /* MDMCPTests.m */,
@@ -2161,6 +2169,7 @@
 				1F0D9D67194AC7CF008E1856 /* MPUtilities.m in Sources */,
 				1F0D9E0100000000000F2A /* MPMarkdownText.m in Sources */,
 				1F0D9E0100000000000F40 /* MPPortableMarkdown.m in Sources */,
+				1F0D9E0100000000000F50 /* MPPortableWords.m in Sources */,
 				D1F000000000000000000014 /* MPCloudService.m in Sources */,
 				BE247BC11B734552242E3F2D /* MPMailer.m in Sources */,
 				4FA17074E325DF875325DCFE /* MPAttachments.m in Sources */,
@@ -2205,6 +2214,7 @@
 				D2C000000000000000000014 /* MPRichExportTests.m in Sources */,
 				1F0D9E0100000000000000A2 /* MPTextBundleTests.m in Sources */,
 				1F0D9E0100000000000F43 /* MPPortableMarkdownTests.m in Sources */,
+				1F0D9E0100000000000F53 /* MPPortableWordsTests.m in Sources */,
 				1F0D9E0100000000000000B2 /* MPPreviewSelectionTests.m in Sources */,
 				1F0D9E0100000000000000D1 /* MPMissingFileTests.m in Sources */,
 				1F0D9E0100000000000E2F /* MDMCPPerimeter.m in Sources */,

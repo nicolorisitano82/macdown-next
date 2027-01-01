@@ -163,6 +163,84 @@ definisce il formato.
 * Il modulo versionato nel repository si rifà con `Tools/build_pmd_wasm.sh`,
   che prende la revisione fissata dentro lo script e la compila. Chi
   compila MacDown non ha bisogno di Rust: il `.wasm` è già lì.
+* Una richiesta di ridisegno che arriva **mentre il visore sta leggendo**
+  viene messa in coda, non buttata. Sembra un dettaglio e non lo è: la
+  prima lettura parte quando il documento è ancora vuoto, dura il tempo di
+  compilare due megabyte di WebAssembly, e la richiesta che arriva in
+  quell'istante è quella che porta il testo. Scartarla lasciava la pagina
+  con il solo numero in fondo, per sempre, perché dopo nessuno richiede
+  più niente.
+
+## Le parole stanno sopra le pagine
+
+Una pagina è un disegno, e un disegno non si seleziona, non si copia e non
+risponde a un clic. Quindi sopra ogni pagina c'è **uno strato di parole**:
+l'implementazione dice dove ha messo ciascuna — quale faccia, dove, di che
+corpo — e quelle parole vengono appoggiate sul disegno come testo
+trasparente, **nelle facce che il documento si porta dentro**. Non si vede
+niente di tutto questo; quello che si ottiene è tutto ciò che da un testo
+ci si aspetta e da un'immagine no.
+
+Gli spazi fra le parole non ci sono: il formato posiziona una parola alla
+volta e degli spazi non sa nulla. Vengono rimessi qui, guardando dove le
+parole stanno — una linea di base nuova è una riga nuova, una molto più in
+basso è un capoverso nuovo. Senza, una pagina copiata verrebbe fuori
+`Deltesto,abbastanza`, che è un'anteprima da cui non si può citare.
+
+### Dal clic al cursore, e ritorno
+
+* **Clic su una parola**: il cursore va su quella parola nell'editor, nel
+  punto del sorgente da cui è stata disegnata, e **il fuoco ci va dietro** —
+  chi ha cliccato dentro il testo voleva scriverci.
+* **Selezione sulla pagina**: le stesse parole vengono selezionate
+  nell'editor quando il gesto finisce, mai mentre è in corso (togliere il
+  fuoco a metà trascinamento butterebbe via la selezione che si sta
+  facendo). Segue l'interruttore *«Selezionando in un pannello si seleziona
+  nell'altro»*.
+* **Cursore nell'editor**: la parola corrispondente viene marcata sulla
+  pagina, e la pagina ci scorre se era fuori vista.
+
+Una pagina è in piedi a 96 punti per pollice e il formato ragiona a 72,
+quindi lo strato è in scala 4/3. Quando la finestra è più stretta del foglio
+l'ingrandimento si riduce, **immagine e parole insieme**: scalare solo il
+disegno lascerebbe le parole a prendersi i clic dove non sono più, che è il
+genere di guasto che non si vede finché non si clicca.
+
+### Come una parola ritrova il suo posto
+
+Il pezzo delicato. L'implementazione dà le parole *impaginate*: dopo che le
+righe sono state spezzate, il testo giustificato e i numeri di pagina
+calcolati. Del punto del sorgente da cui venivano non resta niente.
+
+Viene ricostruito camminando: le parole della pagina e le parole del
+sorgente vanno **nello stesso ordine**, quindi si percorrono insieme una
+volta sola, tenendo un'ancora nel sorgente che non torna mai indietro. È
+questo che distingue il quinto «documento» del documento dal primo.
+
+Quello che si confronta non è la parola com'è disegnata ma **le lettere e le
+cifre che ha dentro**: il sorgente dice `**grassetto**,` e la pagina mostra
+`grassetto,`, e gli asterischi e la virgola sono rumore per entrambi. Una
+parola di sola punteggiatura — un trattino, un punto elenco — non cerca
+niente.
+
+Due regole tengono a bada quello che il documento non ha mai scritto:
+
+* **Una finestra di quaranta parole.** Larga abbastanza per quello che c'è
+  nel sorgente e sulla pagina non si vede — l'indirizzo dentro un link, la
+  lingua di un blocco di codice, una chiave del front matter — e troppo
+  stretta per arrivare a un titolo che un indice sta citando dall'altro
+  capo del documento.
+* **Una parola di un solo carattere vale solo dove ci si aspetta che sia**,
+  cioè subito dopo l'ancora. Altrimenti il `7` di un piè di pagina
+  troverebbe il `7` di una misura due capoversi più avanti, si porterebbe
+  dietro l'ancora, e tutte le parole successive cercherebbero nel posto
+  sbagliato.
+
+Una parola che non si colloca **non fa niente**: cliccarla non muove il
+cursore. Disegnata ma mai scritta — un numero di pagina, una riga di un
+indice — non ha un posto dove mandare nessuno, e mandarcelo quasi sarebbe
+peggio che lasciarlo dov'è.
+
 
 ## I caratteri che il file si porta dentro
 
@@ -208,10 +286,19 @@ portare dentro e alle righe di front matter che nei metadati non ci stanno.
 * **L'editor** mostra il corpo come Markdown, quindi lì le direttive e gli
   attributi restano scritti come sono: è il testo del documento. A renderli
   è l'anteprima, che li disegna come li disegna il formato.
+* **I link sulla pagina** non si aprono: l'implementazione dice dove sono
+  (`links`), ma lo strato sopra la pagina per ora porta solo le parole.
 * **Esportare il PDF dall'implementazione di riferimento**: il modulo sa
   già darlo (`pmd_pdf`), e sarebbe il PDF del formato invece della stampa
   di una pagina web. Non è collegato.
-* **Selezionare il testo nell'anteprima**: le pagine sono disegni, e il
-  livello di testo invisibile che li rende selezionabili non c'è ancora.
+* **Scrivere direttamente sulla pagina**: il clic porta il cursore nel
+  sorgente, e lì si scrive. Battere sulla pagina e vederla cambiare è il
+  passo dopo: le parole sanno già da dove vengono, quindi quello che manca
+  è infilare il tasto nel sorgente e ridisegnare. Le modifiche di
+  struttura — fare un titolo, una lista, una tabella — lì non ci vanno: il
+  collegamento è parola per parola, e di una struttura non sa niente.
+* **I campi di un modulo** (`pmd_fill`) sono l'unica modifica che il
+  formato definisce da sé: si compilano sulla pagina e tornano indietro
+  come file intero. Non sono collegati.
 * **Firmare**: la sezione `signature` la bozza se la tiene da parte, e
   finché non dice cosa firma una firma non c'è niente da implementare.

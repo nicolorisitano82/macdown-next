@@ -60,6 +60,7 @@
 #import "MPPreviewSelection.h"
 #import "MPRichExport.h"
 #import "MPPortableMarkdown.h"
+#import "MPPortableWords.h"
 #import "MPTextBundle.h"
 #import "MPSendTo.h"
 #import "MPInstructionFiles.h"
@@ -317,6 +318,14 @@ static NSString *MPPortablePreviewPage(NSURL *file, NSString *title)
 /// Whether the preview is showing the pages of a Portable Markdown
 /// document, in which case a change is a refresh and not a new page.
 @property (assign, nonatomic) BOOL showingPortablePages;
+/// The words the pages are showing, in the order they were drawn. They
+/// arrive from the viewer, which is where the layout is.
+@property (copy, nonatomic) NSArray<NSString *> *portableWords;
+/// Where each of those words sits in the source, worked out once and kept
+/// until either the words or the source change under it.
+@property (copy, nonatomic) NSArray<NSValue *> *portablePlaces;
+/// The source `portablePlaces` was worked out against.
+@property (copy, nonatomic) NSString *portablePlaced;
 @property (strong, nonatomic)
     NSTitlebarAccessoryViewController *readOnlyBadge;
 /// The mark in the title bar that says which format this is written in.
@@ -1295,6 +1304,9 @@ static NSString * const kMPDiagramsMessage = @"macdownDiagrams";
 /// A pedigree edited in the preview's visual editor, coming back as source.
 static NSString * const kMPPedigreeEditMessage = @"macdownPedigreeEdit";
 static NSString * const kMPSelectionMessage = @"macdownSelection";
+/// The pages of a Portable Markdown document, reporting which of the
+/// words drawn on them the reader pointed at.
+static NSString * const kMPPortableMessage = @"macdownPortable";
 
 /** Reports scrolling and the page's dimensions back to the document.
  *
@@ -1372,6 +1384,7 @@ static NSString * const kMPScrollReporterSource =
     [content addScriptMessageHandler:self name:kMPDiagramsMessage];
     [content addScriptMessageHandler:self name:kMPPedigreeEditMessage];
     [content addScriptMessageHandler:self name:kMPSelectionMessage];
+    [content addScriptMessageHandler:self name:kMPPortableMessage];
     [content addScriptMessageHandler:self name:MPHoverMessageName];
 
     // At the end of the document, so the page it decorates exists, and in
@@ -2406,6 +2419,14 @@ NS_INLINE BOOL MPIsWritingCommandAction(SEL action)
 
 - (void)markPreviewAtSelection
 {
+    // The pages of a Portable Markdown document are not blocks with
+    // offsets on them: they are words, and the word is what gets marked.
+    if (self.showingPortablePages)
+    {
+        [self markPortableWordAtSelection];
+        return;
+    }
+
     // In bytes, because that is what the blocks in the page are labelled
     // with. The caret's own index counts UTF-16 units, and the two are the
     // same number only while the document stays ASCII.
@@ -2883,6 +2904,45 @@ NS_INLINE BOOL MPIsWritingCommandAction(SEL action)
         return;
     }
 
+    if ([message.name isEqualToString:kMPPortableMessage])
+    {
+        NSDictionary *body = message.body;
+        if (![body isKindOfClass:[NSDictionary class]])
+            return;
+        NSString *kind = body[@"kind"];
+
+        // The words of every page, in the order they were drawn, as one
+        // string: they cross at every keystroke, and four thousand of
+        // them handed over one by one cost more than the layout did.
+        if ([kind isEqualToString:@"words"])
+        {
+            NSString *all = body[@"text"];
+            if (![all isKindOfClass:[NSString class]])
+                return;
+            self.portableWords = all.length
+                ? [all componentsSeparatedByString:@"\n"] : @[];
+            self.portablePlaces = nil;
+            self.portablePlaced = nil;
+            [self markPreviewAtSelection];
+            return;
+        }
+
+        if ([kind isEqualToString:@"click"])
+        {
+            [self putCaretAtPortableWord:[body[@"index"] unsignedIntegerValue]
+                                  letter:[body[@"offset"] unsignedIntegerValue]];
+            return;
+        }
+
+        if ([kind isEqualToString:@"selection"]
+                && self.preferences.previewSelectionSelectsSource)
+        {
+            [self selectPortableWordsFrom:[body[@"from"] unsignedIntegerValue]
+                                       to:[body[@"to"] unsignedIntegerValue]];
+        }
+        return;
+    }
+
     if ([message.name isEqualToString:kMPMathJaxMessage])
     {
         // MathJax has finished typesetting, and the layout has moved under
@@ -2947,6 +3007,156 @@ NS_INLINE BOOL MPIsWritingCommandAction(SEL action)
            (unsigned long)range.length, (unsigned long)range.location,
            takeFocus ? @", with the focus" : @"",
            removeIt ? @", deleted" : @"");
+}
+
+
+#pragma mark - Pointing at a page
+
+/** Where each word drawn on the pages sits in the source.
+ *
+ * Worked out once and then kept. The walk itself is cheap — four thousand
+ * words in a hundredth of a second — but it is wanted on every click and
+ * on every move of the caret, and neither is a moment to spend anything
+ * at all. What throws it away is the source changing under it, which is
+ * asked rather than assumed: an edit that leaves the pages exactly as
+ * they were still moves the characters the words were placed on.
+ */
+- (NSArray<NSValue *> *)portableWordPlaces
+{
+    NSString *text = self.editor.string ?: @"";
+    if (self.portablePlaces && [self.portablePlaced isEqualToString:text])
+        return self.portablePlaces;
+    if (!self.portableWords.count)
+        return nil;
+
+    self.portablePlaces = MPPortableWordPlaces(self.portableWords, text);
+    self.portablePlaced = text;
+    return self.portablePlaces;
+}
+
+
+/** Puts the caret where the reader pointed at a page.
+ *
+ * This is what the layer of words is for. A page is a picture and a
+ * picture answers a click with nothing; the word that was clicked has a
+ * place in the source, and the caret goes there — with the focus,
+ * because somebody who clicked into the text of a document meant to
+ * write in it.
+ *
+ * A word that could not be placed does nothing at all. Drawn but never
+ * written — a page number, a line of a table of contents — it has
+ * nowhere to send anybody, and sending them nearly there is worse than
+ * leaving them where they are.
+ */
+- (void)putCaretAtPortableWord:(NSUInteger)index letter:(NSUInteger)letter
+{
+    NSArray<NSValue *> *places = [self portableWordPlaces];
+    if (index >= places.count)
+        return;
+
+    NSRange word = [places[index] rangeValue];
+    if (word.location == NSNotFound)
+    {
+        MPNote(@"portable pages: word %lu was drawn, never written",
+               (unsigned long)index);
+        return;
+    }
+
+    NSUInteger at = word.location + MIN(letter, word.length);
+    if (at > self.editor.textStorage.length)
+        return;
+
+    NSRange caret = NSMakeRange(at, 0);
+    self.selectionCameFromPreview = YES;
+    self.editor.selectedRange = caret;
+    self.selectionCameFromPreview = NO;
+    [self.editor scrollRangeToVisible:caret];
+    [self.editor.window makeFirstResponder:self.editor];
+    MPNote(@"portable pages: caret at %lu, from the word drawn at %lu",
+           (unsigned long)at, (unsigned long)index);
+}
+
+
+/** Selects, in the source, the words picked out of the pages.
+ *
+ * The ends of the selection are the ends that could be placed: a reader
+ * who drags from a page number into a paragraph gets the paragraph,
+ * rather than nothing at all because one end of what they chose was
+ * never written anywhere.
+ */
+- (void)selectPortableWordsFrom:(NSUInteger)from to:(NSUInteger)to
+{
+    NSArray<NSValue *> *places = [self portableWordPlaces];
+    if (!places.count || from > to || to >= places.count)
+        return;
+
+    NSRange first = NSMakeRange(NSNotFound, 0);
+    for (NSUInteger i = from; i <= to; i++)
+    {
+        first = [places[i] rangeValue];
+        if (first.location != NSNotFound)
+            break;
+    }
+    NSRange last = NSMakeRange(NSNotFound, 0);
+    for (NSUInteger i = to + 1; i > from; i--)
+    {
+        last = [places[i - 1] rangeValue];
+        if (last.location != NSNotFound)
+            break;
+    }
+    if (first.location == NSNotFound || last.location == NSNotFound
+            || NSMaxRange(last) < NSMaxRange(first))
+        return;
+
+    NSRange range = NSMakeRange(first.location,
+                                NSMaxRange(last) - first.location);
+    if (NSMaxRange(range) > self.editor.textStorage.length)
+        return;
+
+    self.selectionCameFromPreview = YES;
+    self.editor.selectedRange = range;
+    self.selectionCameFromPreview = NO;
+    [self.editor scrollRangeToVisible:range];
+    [self.editor.window makeFirstResponder:self.editor];
+    MPNote(@"portable pages: %lu characters selected, from %lu words",
+           (unsigned long)range.length, (unsigned long)(to - from + 1));
+}
+
+
+/** Marks, on the page, the word the caret is in.
+ *
+ * The direction that costs nothing to be slightly wrong about: a mark in
+ * the wrong place is a mark somebody ignores, where a caret in the wrong
+ * place is the next keystroke landing in the wrong sentence. So this one
+ * settles for the nearest word that begins before the caret, and says so
+ * with a number the page knows.
+ */
+- (void)markPortableWordAtSelection
+{
+    // The page has just been told where the reader pointed, and marked
+    // that word itself. Asking it to find the same word again would only
+    // be a chance to pick the other one.
+    if (self.selectionCameFromPreview)
+        return;
+
+    // Not while somebody is writing. Every keystroke moves the caret and
+    // changes the text the words were placed against, so marking through
+    // a sentence being typed would mean walking the whole document at
+    // every letter — and marking a word that is about to be redrawn
+    // anyway. A second after the typing stops, the mark catches up.
+    if (self.isTyping)
+        return;
+
+    NSArray<NSValue *> *places = [self portableWordPlaces];
+    if (!places.count)
+        return;
+
+    NSUInteger word = MPPortableWordAt(places,
+                                       self.editor.selectedRange.location);
+    [self.preview evaluateJavaScript:[NSString stringWithFormat:
+        @"window.pmdShow&&window.pmdShow(%ld);",
+        word == NSNotFound ? (long)-1 : (long)word]
+                   completionHandler:nil];
 }
 
 
@@ -3260,6 +3470,8 @@ NS_INLINE BOOL MPWikiTargetExists(NSURL *directory, NSString *target)
         return;
     }
     self.showingPortablePages = NO;
+    self.portableWords = nil;
+    self.portablePlaces = nil;
 
     self.alreadyRenderingInWeb = YES;
 
@@ -4820,6 +5032,8 @@ static NSString * const kMPDocxHeadingToken = @"MPHDGPLACEHOLDER";
 - (void)formatChanged
 {
     self.showingPortablePages = NO;
+    self.portableWords = nil;
+    self.portablePlaces = nil;
     [self updateFormatBadge];
     [self.renderer parseAndRenderNow];
 }

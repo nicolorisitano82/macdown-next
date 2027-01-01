@@ -949,6 +949,13 @@ ok "e i caratteri che un .pmd si porta dentro, con la loro licenza" \
     sh -c 'test -f "$0/Contents/Resources/Portable/fonts/serif-regular.ttf" \
            && test -f "$0/Contents/Resources/Portable/fonts/mono-regular.ttf" \
            && test -f "$0/Contents/Resources/Portable/fonts/OFL.txt"' "$APP"
+ok "con sopra le pagine lo strato di parole, per puntarle e copiarle" \
+    sh -c 'V="$0/Contents/Resources/Portable"; \
+           grep -q "pmd_text" "$V/pmd.js" \
+           && grep -q "pmd-layer" "$V/pmd.js" \
+           && grep -q "window.pmdShow" "$V/pmd.js" \
+           && grep -q "macdownPortable" "$V/pmd.js" \
+           && grep -q "pmd-layer span" "$V/portable.html"' "$APP"
 ok "si sceglie quando si fa un documento nuovo" \
     contains MacDown/Localization/Base.lproj/MainMenu.xib \
     "newPortableDocument:"
@@ -1070,6 +1077,39 @@ NODE
         ok "e l'implementazione di riferimento lo impagina" \
             sh -c 'node "$0" "$1" "$2" > /dev/null' \
             "$WORK/impagina.mjs" \
+            "$PWD/MacDown/Resources/Portable/pmd.wasm" \
+            "$GIRO/con-font.pmd"
+
+        # Lo strato di parole dell'anteprima poggia su questo: per ogni
+        # pagina, dove sta ogni parola. Se il formato smettesse di dirlo,
+        # l'anteprima resterebbe un disegno muto senza che nulla lo segnali.
+        cat > "$WORK/parole.mjs" <<'NODE'
+import { readFileSync } from "node:fs";
+const [, , wasm, file] = process.argv;
+const module = await WebAssembly.compile(readFileSync(wasm));
+const { exports: e } = await WebAssembly.instantiate(module, {});
+const bytes = readFileSync(file);
+const at = e.pmd_input(bytes.length);
+new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes);
+const answer = () => new TextDecoder().decode(
+  new Uint8Array(e.memory.buffer, e.pmd_result(), e.pmd_result_len()));
+if (!e.pmd_open()) { console.error(answer()); process.exit(1); }
+if (!e.pmd_text(0)) { console.error(answer()); process.exit(1); }
+const { words } = JSON.parse(answer());
+// Faccia, x, linea di base, corpo, testo: lo strato non si disegna senza.
+const shaped = Array.isArray(words) && words.length > 2 && words.every(
+  (w) => w.length === 5 && w.slice(0, 4).every((n) => typeof n === "number")
+         && typeof w[4] === "string");
+if (!shaped) { console.error(JSON.stringify(words?.slice(0, 3))); process.exit(1); }
+if (!words.some((w) => w[4] === "Verbale")) {
+  console.error("nessuna parola del documento sulla pagina");
+  process.exit(1);
+}
+console.log(`${words.length} parole`);
+NODE
+        ok "e dice dove ha messo ogni parola, che è quello che si punta" \
+            sh -c 'node "$0" "$1" "$2" > /dev/null' \
+            "$WORK/parole.mjs" \
             "$PWD/MacDown/Resources/Portable/pmd.wasm" \
             "$GIRO/con-font.pmd"
     else

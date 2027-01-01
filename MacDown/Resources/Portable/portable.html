@@ -18,12 +18,45 @@
     align-items: center;
     gap: 16px;
   }
-  .pmd-page {
-    display: block;
-    max-width: 100%;
-    height: auto;
+  .pmd-sheet {
+    position: relative;
     background: #fff;
     box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  }
+  .pmd-page {
+    display: block;
+    width: 100%;
+    height: auto;
+    /* The picture takes no clicks and holds no selection: both belong to
+       the words lying over it. */
+    pointer-events: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .pmd-layer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    cursor: text;
+    /* The spaces and line ends between the words live here, in the flow,
+       so that what is copied out reads like the page. They are kept as
+       written and they are not to be seen. */
+    white-space: pre;
+    color: transparent;
+  }
+  .pmd-layer span {
+    position: absolute;
+    white-space: pre;
+    line-height: 1;
+    color: transparent;
+  }
+  .pmd-layer span::selection {
+    color: transparent;
+    background: rgba(0, 122, 255, 0.35);
+  }
+  .pmd-layer span.pmd-here {
+    background: rgba(255, 214, 10, 0.5);
+    border-radius: 2px;
   }
   #pmd-problems {
     margin: 0 auto 14px;
