@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MacDown Next — a Markdown editor for macOS 26</title>
-<meta name="description" content="A fork of MacDown for macOS 26: an editor that draws what the markup means, diagrams that render, exports that survive the trip, documents that live in iCloud Drive or Google Drive, attachments that travel with the text, genetic pedigrees drawn from text, a Finder preview, and an updater that asks before it does anything.">
+<meta name="description" content="A fork of MacDown for macOS 26: an editor that draws what the markup means, diagrams that render, exports that survive the trip, documents that live in iCloud Drive or Google Drive, attachments that travel with the text, genetic pedigrees drawn from text, a Finder preview, Portable Markdown documents shown as the pages the format draws, and an updater that asks before it does anything.">
 <style>
   :root {
     --bg: #ffffff;
@@ -722,6 +722,33 @@
       </div>
 
       <div class="card">
+        <p class="tag">Portable Markdown</p>
+        <h3>A document that is one text file, and has pages</h3>
+        <p>
+          A draft format: one UTF-8 file opening with <code>%PMD-0.1</code>
+          that carries its metadata, its body, its style and every picture
+          it uses — base64 and all — in <code>%PMD:</code> sections. What
+          this application does not model goes back into the file word for
+          word: read and written again, it is the same file, byte for byte.
+        </p>
+        <p>
+          The preview is not ours. The format's own implementation travels
+          in the application as a WebAssembly module and draws the pages, so
+          where a line breaks and which page a reference names are the
+          format's answer — the same program that draws them on
+          portablemarkdown.com.
+        </p>
+        <p>
+          Over each page lies a layer of its words, in the faces the file
+          carries and exactly over the glyphs: pages select and copy as
+          prose, a click on a word puts the caret on that word in the
+          editor, and the caret marks the word on the page. A word the
+          document never wrote — a page number, a line of contents — does
+          nothing, rather than nearly something.
+        </p>
+      </div>
+
+      <div class="card">
         <p class="tag">Genetics</p>
         <h3>A family pedigree, written as text</h3>
         <p>
@@ -864,7 +891,7 @@
     <h2>What changed, concretely</h2>
     <p class="section-lede">
       This fork exists because of specific things that did not work. These are
-      six of them.
+      seven of them.
     </p>
 
     <div class="ba">
@@ -939,6 +966,24 @@
           <p>File ▸ Import reads a <code>.docx</code> or an <code>.odt</code>
              into the document where the cursor is, with its headings, lists,
              tables and pictures — and says what it could not carry over.</p>
+        </div>
+      </div>
+
+      <div class="ba-row">
+        <div class="ba-cell ba-before">
+          <p class="ba-label">Before</p>
+          <p>A <code>.pmd</code> was shown as Markdown with its own syntax
+             left in the text, in an arrangement that was not the
+             document's — and a page, once drawn, was a picture: no
+             selecting a line, no copying a sentence, and clicking a wrong
+             word did nothing.</p>
+        </div>
+        <div class="ba-cell ba-after">
+          <p class="ba-label">Now</p>
+          <p>The format's own implementation draws the pages, and every word
+             it drew lies over them as text. Select and copy a paragraph,
+             click a word and write where it is — and the two panes follow
+             each other by word.</p>
         </div>
       </div>
 

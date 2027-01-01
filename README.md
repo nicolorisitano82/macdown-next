@@ -64,16 +64,21 @@ getting a document out of the app in a shape someone else can open.
   PageMaker uses too. A document is written in one format or the other, and
   which one is decided when it is made (⌘N for Markdown, ⌃⌘N for this) or by
   the file that was opened; pasting a whole PMD document into the editor
-  reads it rather than leaving its source there; the pages in the preview
-  are drawn by the format's own implementation, and carry a layer of their
-  words, so a page can be selected, copied and clicked into; File ▸ Write
-  as… changes
-  it, by saving a file of
-  its own in the other format and leaving the first where it is. What a
-  `.pmd` held and this application does not model — the style, a form, the
-  comments — goes back into it word for word: a file read and written again
-  is the same file, byte for byte. A recorded layout and a signature are the
-  exception, and only once the text they describe has changed.
+  reads it rather than leaving its source there; File ▸ Write as… changes
+  it, by saving a file of its own in the other format and leaving the
+  first where it is. The pages in the preview are drawn by the format's
+  own implementation — the same program that draws them on
+  portablemarkdown.com — and over each page lies a layer of its words, in
+  the faces the file carries and exactly over the glyphs: a page can be
+  selected and copied as prose, a click on a word puts the caret on that
+  word in the editor, and the caret marks the word on the page. The two
+  panes follow each other by word; a word the document never wrote — a
+  page number, a line of contents — does nothing rather than nearly
+  something. What a `.pmd` held and this application does not model — the
+  style, a form, the comments — goes back into it word for word: a file read
+  and written again is the same file, byte for byte. A recorded layout and a
+  signature are the exception, and only once the text they describe has
+  changed.
 * **A plug-in can add a format.** `MPExporterPlugIn` is a name, an extension
   and one method; the format then sits in File ▸ Export with the others.
   Exporters do not appear in the plug-ins menu — that menu is for commands —
