@@ -990,11 +990,43 @@ static void (^MPGetPreviewLoadingCompletionHandler(MPDocument *doc))()
     if (character > text.length)
         return NO;
 
+    // The pages of a .pmd have no blocks with source offsets in them, and
+    // the script that drives the Markdown preview answers a document it
+    // finds none in by going to the top — which is how a click on a page,
+    // an arrow key, or a pause in the typing sent a reader back to page
+    // one. The pages have words instead, and a word is a finer thing to
+    // point at than a paragraph.
+    if (self.showingPortablePages)
+        return [self scrollPortablePagesToCharacter:character];
+
     NSUInteger byte = MPUTF8ByteOffsetForCharacterIndex(text, character);
     NSString *js = [NSString stringWithFormat:
         @"if (window.MacDownScrollToSource) MacDownScrollToSource(%lu);",
         (unsigned long)byte];
     [self.preview evaluateJavaScript:js completionHandler:nil];
+    return YES;
+}
+
+
+/** Puts the pages where the editor is, by the word the top of it shows.
+ *
+ * Nothing at all when the walk has nothing to say: pages that stay where
+ * the reader left them are right more often than pages sent somewhere on
+ * a guess.
+ */
+- (BOOL)scrollPortablePagesToCharacter:(NSUInteger)character
+{
+    NSArray<NSValue *> *places = [self portableWordPlaces];
+    if (!places.count)
+        return YES;     // Ours to answer, and the answer is to hold still.
+
+    // Above every word anybody wrote — the title block of the file, say —
+    // is the top of the document, and the pages go to the top with it.
+    NSUInteger word = MPPortableWordAt(places, character);
+    [self.preview evaluateJavaScript:[NSString stringWithFormat:
+        @"window.pmdScrollTo&&window.pmdScrollTo(%ld);",
+        word == NSNotFound ? (long)-1 : (long)word]
+                   completionHandler:nil];
     return YES;
 }
 
@@ -9032,6 +9064,15 @@ static BOOL MPActionEditsTheDocument(SEL action)
 
 - (void)syncScrollers
 {
+    // The pages answer to a word, never to a fraction of a height: the
+    // headings this interpolates between are the source's, and the pages
+    // are laid out by something else entirely.
+    if (self.showingPortablePages)
+    {
+        [self scrollPreviewToEditorTop];
+        return;
+    }
+
     CGFloat editorContentHeight = ceilf(NSHeight(self.editor.enclosingScrollView.documentView.bounds));
     CGFloat editorVisibleHeight = ceilf(NSHeight(self.editor.enclosingScrollView.contentView.bounds));
     // Last reported by the page. Asking for them here would mean waiting on

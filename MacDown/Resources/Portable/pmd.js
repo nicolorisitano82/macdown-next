@@ -285,6 +285,23 @@
       span.scrollIntoView({ block: "center" });
   };
 
+  /** Puts the pages where the editor is, by the word at the top of it.
+   *
+   * The pages have no blocks with source offsets in them — they have
+   * words, which is more than enough to keep the two sides pointing at the
+   * same sentence. A word of -1 is the editor being above the first word
+   * anybody wrote, which is the top.
+   */
+  window.pmdScrollTo = function (index) {
+    var span = spans[index];
+    if (!span) {
+      if (index < 0) window.scrollTo(0, 0);
+      return;
+    }
+    var box = span.getBoundingClientRect();
+    window.scrollTo(0, Math.max(0, box.top + window.scrollY - 24));
+  };
+
   /** The word nearest a point on the same line, for a click that missed.
    *
    * A reader clicking to put the caret somewhere clicks the gap between

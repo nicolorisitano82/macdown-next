@@ -199,6 +199,19 @@ basso è un capoverso nuovo. Senza, una pagina copiata verrebbe fuori
   nell'altro»*.
 * **Cursore nell'editor**: la parola corrispondente viene marcata sulla
   pagina, e la pagina ci scorre se era fuori vista.
+* **I due pannelli restano in pari per parola.** Quando l'editor scorre, le
+  pagine vanno alla parola che l'editor mostra in cima.
+
+Quest'ultimo punto è anche una correzione. Lo script che tiene in pari i due
+pannelli nell'anteprima Markdown cerca i blocchi che portano scritto da che
+punto del sorgente vengono, e una pagina in cui non ne trova nessuno la
+manda **in cima**. Le pagine di un `.pmd` non ne hanno nessuno — non sono
+HTML costruito di qui — quindi ogni clic su una parola, ogni freccia e ogni
+pausa nella battitura rispedivano chi leggeva a pagina uno. Ora quella
+direzione passa per le parole: l'editor dice a che carattere è arrivato, il
+cammino dice quale parola è, e le pagine ci vanno. Se il cammino non ha
+niente da dire, le pagine **non si muovono**, che è giusto più spesso che
+mandarle da qualche parte a indovinare.
 
 Una pagina è in piedi a 96 punti per pollice e il formato ragiona a 72,
 quindi lo strato è in scala 4/3. Quando la finestra è più stretta del foglio
@@ -286,6 +299,10 @@ portare dentro e alle righe di front matter che nei metadati non ci stanno.
 * **L'editor** mostra il corpo come Markdown, quindi lì le direttive e gli
   attributi restano scritti come sono: è il testo del documento. A renderli
   è l'anteprima, che li disegna come li disegna il formato.
+* **Scorrere le pagine non muove l'editor.** La direzione contraria —
+  l'editor che segue le pagine quando si scorrono queste — non c'è: le
+  pagine non dicono da sole quale parola hanno in cima, e gliel'andrebbe
+  chiesto a ogni scorrimento.
 * **I link sulla pagina** non si aprono: l'implementazione dice dove sono
   (`links`), ma lo strato sopra la pagina per ora porta solo le parole.
 * **Esportare il PDF dall'implementazione di riferimento**: il modulo sa

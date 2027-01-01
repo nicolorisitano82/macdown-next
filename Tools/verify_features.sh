@@ -956,6 +956,9 @@ ok "con sopra le pagine lo strato di parole, per puntarle e copiarle" \
            && grep -q "window.pmdShow" "$V/pmd.js" \
            && grep -q "macdownPortable" "$V/pmd.js" \
            && grep -q "pmd-layer span" "$V/portable.html"' "$APP"
+ok "e le pagine seguono l'editor per parola, non tornando all'inizio" \
+    sh -c 'V="$0/Contents/Resources/Portable"; \
+           grep -q "window.pmdScrollTo" "$V/pmd.js"' "$APP"
 ok "si sceglie quando si fa un documento nuovo" \
     contains MacDown/Localization/Base.lproj/MainMenu.xib \
     "newPortableDocument:"

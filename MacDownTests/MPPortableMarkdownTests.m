@@ -23,6 +23,7 @@
 @property (unsafe_unretained) IBOutlet NSTextView *editor;
 @property (strong, nonatomic) WKWebView *preview;
 - (void)showPortablePages;
+- (BOOL)scrollPreviewToEditorTop;
 @property (copy, nonatomic) NSArray<NSString *> *portableWords;
 @end
 
@@ -1334,6 +1335,143 @@ static NSString * const kMPPixel =
             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
     }
     XCTAssertEqualObjects(marked, @"abbastanza");
+}
+
+/// A document of several pages, so that there is somewhere to scroll to.
+- (MPDocument *)manyPagesNamed:(NSString *)name
+{
+    NSMutableString *body = [NSMutableString stringWithString:@"# Titolo\n\n"];
+    for (NSUInteger i = 0; i < 120; i++)
+        [body appendFormat:@"Paragrafo numero %lu, scritto con abbastanza "
+                           @"parole perché la pagina si riempia e ne "
+                           @"cominci un'altra dopo di essa.\n\n",
+                           (unsigned long)i];
+    // No full stop after it: a page draws "ultima." as one word, and a
+    // test that waited for "ultima" would wait for ever.
+    [body appendString:@"E questa riga ultima chiude il documento.\n"];
+
+    MPPortableWriting *writing = MPWritePortableMarkdown(body, nil, nil);
+    NSString *text = [[NSString alloc] initWithData:writing.data
+                                           encoding:NSUTF8StringEncoding];
+    return [self open:text named:name];
+}
+
+- (void)testTheEditorMovingDoesNotSendThePagesBackToTheFirstOne
+{
+    // The pages carry no blocks with source offsets in them, and the
+    // script that keeps the Markdown preview in step answers a page it
+    // finds none in by going to the top. So every click on a word, every
+    // arrow key and every pause in the writing threw the reader back to
+    // page one — the pages were in step with nothing at all.
+    MPDocument *document = [self manyPagesNamed:@"scorri.pmd"];
+    [self waitFor:@"ultima" of:document];
+
+    NSUInteger end = document.editor.string.length;
+    XCTAssertGreaterThan(end, (NSUInteger)2000);
+    NSRange last = NSMakeRange(end - 1, 0);
+    document.editor.selectedRange = last;
+    [document.editor scrollRangeToVisible:last];
+
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:5.0];
+    NSClipView *clip = document.editor.enclosingScrollView.contentView;
+    while (NSMinY(clip.bounds) <= 0.0 && [until timeIntervalSinceNow] > 0.0)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    XCTAssertGreaterThan(NSMinY(clip.bounds), 0.0,
+                         @"l'editor non ha scorso: non c'è niente da provare");
+
+    XCTAssertTrue([document scrollPreviewToEditorTop]);
+
+    double top = 0.0;
+    until = [NSDate dateWithTimeIntervalSinceNow:10.0];
+    while (top <= 0.0 && [until timeIntervalSinceNow] > 0.0)
+    {
+        top = [[self askThePreview:@"window.scrollY" of:document]
+                  doubleValue];
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    XCTAssertGreaterThan(top, 0.0, @"le pagine sono tornate alla prima");
+}
+
+- (void)testClickingAWordOnALaterPageLeavesThePagesWhereTheyAre
+{
+    // The whole gesture, as somebody reading page four does it: scroll
+    // down, click a word to correct it. The caret goes to that word and
+    // the pages stay on the page that was clicked — which is the one
+    // thing they were not doing.
+    MPDocument *document = [self manyPagesNamed:@"clic-lontano.pmd"];
+    [self waitFor:@"ultima" of:document];
+
+    [self askThePreview:
+        @"window.scrollTo(0, document.documentElement.scrollHeight); 1"
+                     of:document];
+    double down = [[self askThePreview:@"window.scrollY" of:document]
+                      doubleValue];
+    XCTAssertGreaterThan(down, 0.0, @"non c'è nessuna pagina più in là");
+
+    NSRange word = [document.editor.string rangeOfString:@"ultima"];
+    XCTAssertNotEqual(word.location, (NSUInteger)NSNotFound);
+    document.editor.selectedRange = NSMakeRange(0, 0);
+
+    [self askThePreview:
+        @"(function(){var s=[].slice.call("
+        @"document.querySelectorAll('.pmd-layer span'));"
+        @"var w=s.filter(function(e){"
+        @"return e.textContent==='ultima';})[0];"
+        @"var b=w.getBoundingClientRect();"
+        @"w.dispatchEvent(new MouseEvent('click',{bubbles:true,"
+        @"clientX:b.left+1,clientY:b.top+b.height/2}));return 1;})()"
+                     of:document];
+
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:10.0];
+    while (document.editor.selectedRange.location != word.location
+           && [until timeIntervalSinceNow] > 0.0)
+    {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    XCTAssertEqual(document.editor.selectedRange.location, word.location);
+
+    // Whatever the panes say to each other after that, the pages are not
+    // back at the beginning.
+    until = [NSDate dateWithTimeIntervalSinceNow:2.0];
+    while ([until timeIntervalSinceNow] > 0.0)
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+            beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    double after = [[self askThePreview:@"window.scrollY" of:document]
+                       doubleValue];
+    XCTAssertGreaterThan(after, 0.0, @"le pagine sono tornate alla prima");
+}
+
+- (void)testThePagesGoToTheWordTheEditorIsShowing
+{
+    MPDocument *document = [self manyPagesNamed:@"insieme.pmd"];
+    [self waitFor:@"ultima" of:document];
+
+    // Asked for one word in particular, the pages put that word at the
+    // top of the view rather than somewhere in the middle of it.
+    NSString *where = [self askThePreview:
+        @"(function(){var s=[].slice.call("
+        @"document.querySelectorAll('.pmd-layer span'));"
+        @"var i=Math.floor(s.length*0.8);"
+        @"window.pmdScrollTo(i);"
+        @"var b=s[i].getBoundingClientRect();"
+        @"return JSON.stringify({y:window.scrollY,top:Math.round(b.top),"
+        @"parola:s[i].textContent});})()" of:document];
+    NSDictionary *said = [NSJSONSerialization JSONObjectWithData:
+        [where dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+
+    XCTAssertGreaterThan([said[@"y"] doubleValue], 0.0, @"%@", where);
+    XCTAssertEqualWithAccuracy([said[@"top"] doubleValue], 24.0, 4.0,
+                               @"%@", where);
+
+    // And a word of -1 — the editor above everything anybody wrote — is
+    // the top of the document.
+    NSNumber *back = [self askThePreview:
+        @"(function(){window.pmdScrollTo(-1);return window.scrollY;})()"
+                                      of:document];
+    XCTAssertEqual(back.doubleValue, 0.0);
 }
 
 - (void)testANewPortableDocumentIsOneFromTheStart
